@@ -166,4 +166,47 @@ def test_upgrade_existing_database(tmp_path):
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 1
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 2
+
+def test_plan_snapshot_individual_values_and_contract_versions(client):
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Cliente')
+    assert post(client, '/projetos', client_id='1', name='Projeto', model='aluguel', total='250', entry='125', monthly='100', entry_due='2025-01-01', plan_id='999').status_code == 400
+    assert post(client, '/projetos', client_id='1', name='Projeto', model='aluguel', total='250', entry='125', monthly='100', entry_due='2025-01-01', plan_id='1', contracted_services='Serviço acordado').status_code == 302
+    assert 'Serviço acordado' in client.get('/projetos/1/contrato').get_data(as_text=True)
+    post(client, '/projetos/1/contrato', body='Versão anterior')
+    post(client, '/planos/1/editar', name='Renomeado', initial='500', monthly='300', deadline='20 dias', services='Mudou', active='1', reason='Revisão')
+    with app.app_context():
+        p = db().execute('SELECT * FROM projects').fetchone()
+        assert (p['plan_name'], p['plan_initial_cents'], p['plan_monthly_cents'], p['contracted_services']) == ('Vitrine', 19990, 14990, 'Serviço acordado')
+    assert 'Vitrine' in client.get('/projetos/1').get_data(as_text=True)
+    assert 'Serviço acordado' in client.get('/projetos/1/contrato').get_data(as_text=True)
+    assert post(client, '/projetos/1/plano', action='valores', total='300', entry='301', monthly='110', reason='Acordo').status_code == 400
+    assert post(client, '/projetos/1/plano', action='valores', total='300', entry='150', monthly='110', reason='Acordo').status_code == 302
+    assert post(client, '/projetos/1/plano', action='servicos', contracted_services='Serviço novo', reason='Aditivo').status_code == 302
+    with app.app_context():
+        assert db().execute('SELECT amount_cents FROM charges').fetchone()[0] == 15000
+        assert db().execute('SELECT body FROM contracts').fetchone()[0] == 'Versão anterior'
+    post(client, '/cobrancas/1', principal='10', paid_on='2025-01-01', method='Pix')
+    assert post(client, '/projetos/1/plano', action='valores', total='400', entry='200', monthly='110', reason='Acordo').status_code == 409
+    assert post(client, '/projetos/1/plano', action='vincular', plan_id='1', reason='Atualização').status_code == 302
+    with app.app_context():
+        p = db().execute('SELECT * FROM projects').fetchone()
+        assert (p['plan_name'], p['plan_initial_cents'], p['total_cents']) == ('Renomeado', 50000, 30000)
+        assert db().execute('SELECT body FROM contracts').fetchone()[0] == 'Versão anterior'
+
+def test_attach_plan_to_existing_project(client):
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Pessoa')
+    post(client, '/projetos', client_id='1', name='Existente', model='venda', total='700', monthly='0', entry_due='2025-01-01')
+    assert post(client, '/projetos/1/plano', action='vincular', plan_id='1', reason='').status_code == 400
+    post(client, '/planos/1/editar', name='Vitrine', initial='199.90', monthly='149.90', deadline='5 dias', active='0', reason='Pausa')
+    assert post(client, '/projetos/1/plano', action='vincular', plan_id='1', reason='Escolha').status_code == 400
+    assert post(client, '/projetos/1/plano', action='vincular', plan_id='2', reason='Escolha').status_code == 302
+    with app.app_context():
+        p = db().execute('SELECT * FROM projects').fetchone()
+        assert p['plan_name'] == 'Negócio' and p['total_cents'] == 70000

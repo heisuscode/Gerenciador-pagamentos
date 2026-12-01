@@ -39,6 +39,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('001_plans_cancellations',)).fetchone():
         migration = (ROOT / 'migrations' / '001_plans_cancellations.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('001_plans_cancellations');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('002_project_plan_snapshot',)).fetchone():
+        migration = (ROOT / 'migrations' / '002_project_plan_snapshot.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('002_project_plan_snapshot');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -317,10 +320,17 @@ def projects():
         due = iso(request.form['entry_due'])
         cur = db().execute('INSERT INTO projects(client_id,name,description,kind,model,status,total_cents,entry_cents,monthly_cents,expected,site,repo,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', (client,name,request.form.get('description',''),request.form.get('kind',''),model,'aguardando entrada',total,down,cents(request.form.get('monthly','0') or '0'),request.form.get('expected') or None,request.form.get('site',''),request.form.get('repo',''),request.form.get('notes','')))
         project = cur.lastrowid
+        plan_id = request.form.get('plan_id', '').strip()
+        if plan_id:
+            plan = db().execute('SELECT * FROM plans WHERE id=? AND active=1 AND deleted=0', (plan_id,)).fetchone()
+            if not plan:
+                abort(400, 'Plano indisponível')
+            services = request.form.get('contracted_services', '').strip() or plan['services']
+            db().execute('UPDATE projects SET plan_id=?,plan_name=?,plan_initial_cents=?,plan_monthly_cents=?,plan_deadline=?,contracted_services=? WHERE id=?', (plan['id'],plan['name'],plan['initial_cents'],plan['monthly_cents'],plan['deadline'],services,project))
         db().executemany('INSERT INTO stages(project_id,name) VALUES (?,?)', [(project,s) for s in ('Briefing','Design','Desenvolvimento','Testes','Entrega')])
         db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (project,'entrada',down,due))
         audit('projeto criado', str(project)); db().commit(); return redirect(url_for('project', project_id=project))
-    return render_template('projects.html', clients=db().execute('SELECT * FROM clients WHERE active=1 ORDER BY name').fetchall(), rows=db().execute('SELECT p.*, c.name client FROM projects p JOIN clients c ON c.id=p.client_id ORDER BY p.id DESC').fetchall())
+    return render_template('projects.html', clients=db().execute('SELECT * FROM clients WHERE active=1 ORDER BY name').fetchall(), plans=db().execute('SELECT * FROM plans WHERE active=1 AND deleted=0 ORDER BY name').fetchall(), rows=db().execute('SELECT p.*, c.name client FROM projects p JOIN clients c ON c.id=p.client_id ORDER BY p.id DESC').fetchall())
 
 @app.get('/projetos/<int:project_id>')
 def project(project_id):
@@ -346,6 +356,47 @@ def edit_project(project_id):
         db().commit()
         return redirect(url_for('edit_project', project_id=project_id))
     return render_template('edit_project.html', item=item, history=change_history('projeto corrigido', project_id))
+
+@app.route('/projetos/<int:project_id>/plano', methods=['GET', 'POST'])
+def project_plan(project_id):
+    item = row('SELECT * FROM projects WHERE id=?', (project_id,))
+    if request.method == 'POST':
+        reason = request.form.get('reason', '').strip()
+        action = request.form.get('action', '')
+        if not reason or action not in ('vincular', 'servicos', 'valores'):
+            abort(400, 'Ação e motivo obrigatórios')
+        if action == 'vincular':
+            plan = db().execute('SELECT * FROM plans WHERE id=? AND active=1 AND deleted=0', (request.form.get('plan_id', ''),)).fetchone()
+            if not plan:
+                abort(400, 'Plano indisponível')
+            changes = {'plan_id': plan['id'], 'plan_name': plan['name'], 'plan_initial_cents': plan['initial_cents'], 'plan_monthly_cents': plan['monthly_cents'], 'plan_deadline': plan['deadline'], 'contracted_services': plan['services']}
+            db().execute('UPDATE projects SET plan_id=:plan_id,plan_name=:plan_name,plan_initial_cents=:plan_initial_cents,plan_monthly_cents=:plan_monthly_cents,plan_deadline=:plan_deadline,contracted_services=:contracted_services WHERE id=:id', {**changes, 'id': project_id})
+        elif action == 'servicos':
+            if item['plan_id'] is None:
+                abort(400, 'Vincule um plano antes de editar serviços')
+            changes = {'contracted_services': request.form.get('contracted_services', '').strip()}
+            db().execute('UPDATE projects SET contracted_services=? WHERE id=?', (changes['contracted_services'], project_id))
+        else:
+            total = cents(request.form.get('total', ''))
+            entry_value = cents(request.form.get('entry', ''))
+            monthly = cents(request.form.get('monthly', ''))
+            if entry_value > total:
+                abort(400, 'Entrada superior ao investimento')
+            db().execute('BEGIN IMMEDIATE')
+            fresh = row('SELECT * FROM projects WHERE id=?', (project_id,))
+            paid = db().execute('SELECT 1 FROM payments p JOIN charges c ON c.id=p.charge_id WHERE c.project_id=? LIMIT 1', (project_id,)).fetchone()
+            charge = db().execute("SELECT id FROM charges WHERE project_id=? AND kind='entrada' AND cancelled=0", (project_id,)).fetchall()
+            if fresh['delivered'] or fresh['status'] == 'cancelado' or paid or len(charge) != 1:
+                abort(409, 'Valores só podem ser alterados antes de pagamentos, entrega ou cancelamento')
+            item = fresh
+            changes = {'total_cents': total, 'entry_cents': entry_value, 'monthly_cents': monthly}
+            db().execute('UPDATE projects SET total_cents=?,entry_cents=?,monthly_cents=? WHERE id=?', (total,entry_value,monthly,project_id))
+            db().execute('UPDATE charges SET amount_cents=? WHERE id=?', (entry_value, charge[0]['id']))
+        record_change('plano do projeto alterado', item, reason, changes)
+        db().commit()
+        return redirect(url_for('project_plan', project_id=project_id))
+    plans_list = db().execute('SELECT * FROM plans WHERE active=1 AND deleted=0 ORDER BY name').fetchall()
+    return render_template('project_plan.html', item=item, plans=plans_list, history=change_history('plano do projeto alterado', project_id))
 
 @app.post('/etapas/<int:stage_id>')
 def stage(stage_id):
@@ -398,6 +449,9 @@ def contract(project_id):
         version=db().execute('SELECT coalesce(max(version),0)+1 FROM contracts WHERE project_id=?',(project_id,)).fetchone()[0]
         db().execute('INSERT INTO contracts(project_id,version,body) VALUES (?,?,?)',(project_id,version,body)); audit('contrato criado',str(project_id)); db().commit(); return redirect(url_for('project',project_id=project_id))
     template = f"MINUTA PARA REVISÃO JURÍDICA\n\nCONTRATANTE: {p['client']}, {p['company'] or ''}, CPF/CNPJ: {p['document'] or '[preencher]'}\nCONTRATADA: HeisusCode, [preencher identificação e endereço]\n\nOBJETO: {p['name']} — {p['description'] or '[detalhar entregas]'}\nModelo: {p['model']}. Investimento: R$ {p['total_cents']/100:.2f}. Entrada: R$ {p['entry_cents']/100:.2f}. Restante: R$ {(p['total_cents']-p['entry_cents'])/100:.2f}.\nMensalidade acordada: R$ {p['monthly_cents']/100:.2f}. O período mensal começa na entrega.\n\n[Preencher prazo, serviços, vencimento, responsabilidades, domínio, hospedagem, suporte, direitos, cancelamento e condições acordadas.]\n\n[Local, data e assinaturas]"
+    if p['plan_name']:
+        plan_text = f"\nPlano contratado: {p['plan_name']}. Prazo de referência: {p['plan_deadline'] or '[preencher]'}.\nServiços contratados: {p['contracted_services'] or '[preencher]'}.\n"
+        template = template.replace('\n\n[Preencher prazo', plan_text + '\n[Preencher prazo', 1)
     return render_template('contract.html', p=p, body=template)
 
 @app.get('/contratos/<int:contract_id>/pdf')
