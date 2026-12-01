@@ -556,7 +556,7 @@ def test_void_payment_recalculates_and_preserves_history(client, monkeypatch):
     assert post(client, '/pagamentos/1/estornar', reason='Lançamento incorreto', confirm='sim').status_code == 302
     assert post(client, '/pagamentos/1/estornar', reason='Repetido', confirm='sim').status_code == 409
     page = client.get('/cobrancas/3').get_data(as_text=True)
-    assert 'R$ 125,00' in page and 'R$ 27.50' in page and 'Lançamento incorreto' in page
+    assert 'R$ 125,00' in page and 'R$ 27,50' in page and 'Lançamento incorreto' in page
     report = client.get('/relatorios.csv?start=2025-01-01&end=2025-01-31').get_data(as_text=True)
     assert 'Recebido,2500' in report
     with app.test_request_context('/'):
@@ -888,3 +888,54 @@ def test_company_settings_and_new_contract_snapshot(client):
     member.get('/')
     assert member.get('/configuracoes/empresa').status_code == 403
     assert post(member, '/configuracoes/empresa', **fields).status_code == 403
+
+
+def test_project_validation_status_and_cancelled_display(client):
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Cliente fictício')
+    data = dict(client_id='1', name='Venda teste', model='venda', total='200', monthly='0', entry_due='2025-01-01')
+    for change in ({'client_id':''}, {'client_id':'abc'}, {'client_id':'999'}, {'monthly':'5'}, {'site':'javascript:alert(1)'}, {'repo':'https://example.test@evil.test'}, {'expected':'2025-02-30'}):
+        assert post(client, '/projetos', **(data | change)).status_code == 400
+    with app.app_context():
+        db().execute('UPDATE clients SET active=0 WHERE id=1'); db().commit()
+    assert post(client, '/projetos', **data).status_code == 400
+    with app.app_context():
+        db().execute('UPDATE clients SET active=1 WHERE id=1'); db().commit()
+    assert post(client, '/projetos', **(data | {'site':'https://example.test', 'repo':'https://code.example.test'})).status_code == 302
+    html = client.get('/projetos/1').get_data(as_text=True)
+    assert 'https://example.test' in html and 'https://code.example.test' in html and '/clientes/1/whatsapp' in html
+    assert post(client, '/projetos/1/editar', name='Venda teste', reason='Inválido', status='aleatório').status_code == 400
+    assert post(client, '/projetos/1/editar', name='Venda teste', reason='A pedido', status='cancelado').status_code == 302
+    with app.app_context():
+        assert db().execute('SELECT status FROM projects WHERE id=1').fetchone()[0] == 'cancelado'
+        assert db().execute('SELECT cancelled FROM charges WHERE id=1').fetchone()[0] == 0
+        assert 'A pedido' in db().execute("SELECT details FROM audit WHERE event='projeto corrigido'").fetchone()[0]
+    assert post(client, '/cobrancas/1/cancelar', reason='Cancelamento', confirm='sim').status_code == 302
+    project = client.get('/projetos/1').get_data(as_text=True)
+    charge = client.get('/cobrancas/1').get_data(as_text=True)
+    assert 'Cancelada' in project and 'R$ 0,00' in project
+    assert 'Saldo R$ 0,00' in charge and 'Registrar recebimento' not in charge
+    import csv, io
+    records = list(csv.DictReader(io.StringIO(client.get('/exportar.csv').get_data(as_text=True).lstrip('\ufeff'))))
+    assert records[0]['cancelada'] == 'sim' and records[0]['saldo_centavos'] == '0'
+
+
+def test_admin_rbac_and_secret_length(client):
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/usuarios', email='membro-rbac@example.test', password='senha longa de membro', password_confirm='senha longa de membro', role='membro')
+    member = app.test_client(); member.get('/login')
+    post(member, '/login', email='membro-rbac@example.test', password='senha longa de membro')
+    member.get('/')
+    assert member.get('/planos').status_code == 403
+    for url in ('/planos', '/planos/1/editar', '/planos/1/excluir', '/projetos/1/plano', '/cancelamentos/1/encerrar'):
+        assert post(member, url).status_code == 403
+    previous = dict(app.config)
+    try:
+        app.config.update(TESTING=False, SECRET_KEY='curto')
+        assert app.test_client().get('/login').status_code == 503
+    finally:
+        app.config.update(previous)

@@ -23,6 +23,7 @@ from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from pypdf import PdfReader
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 from finance import entry, installment_day, interest, money
 
@@ -94,8 +95,8 @@ app.jinja_env.filters['brl'] = lambda cents: f'R$ {int(cents or 0)/100:,.2f}'.re
 
 @app.before_request
 def security():
-    if not app.config['SECRET_KEY']:
-        abort(503, 'Configure HEISUS_SECRET antes de iniciar.')
+    if not app.config['SECRET_KEY'] or (not app.config.get('TESTING') and len(app.config['SECRET_KEY']) < 32):
+        abort(503, 'Configure HEISUS_SECRET com pelo menos 32 caracteres antes de iniciar.')
     if request.method == 'POST':
         if not secrets.compare_digest(session.get('csrf', ''), request.form.get('csrf', '')) or not session.get('csrf'):
             abort(403)
@@ -587,6 +588,7 @@ def change_history(kind, item_id):
     return result
 
 @app.route('/planos', methods=['GET', 'POST'])
+@admin_required
 def plans():
     if request.method == 'POST':
         name = request.form.get('name', '').strip()
@@ -601,6 +603,7 @@ def plans():
     return render_template('plans.html', plans=db().execute('SELECT * FROM plans WHERE deleted=0 ORDER BY id').fetchall())
 
 @app.route('/planos/<int:plan_id>/editar', methods=['GET', 'POST'])
+@admin_required
 def edit_plan(plan_id):
     item = row('SELECT * FROM plans WHERE id=? AND deleted=0', (plan_id,))
     if request.method == 'POST':
@@ -618,6 +621,7 @@ def edit_plan(plan_id):
     return render_template('edit_plan.html', item=item, history=change_history('plano alterado', plan_id))
 
 @app.post('/planos/<int:plan_id>/excluir')
+@admin_required
 def delete_plan(plan_id):
     item = row('SELECT * FROM plans WHERE id=? AND deleted=0', (plan_id,))
     reason = request.form.get('reason', '').strip()
@@ -670,6 +674,7 @@ def cancellation_status(cancellation_id):
     return redirect(url_for('cancellation', project_id=item['project_id']))
 
 @app.post('/cancelamentos/<int:cancellation_id>/encerrar')
+@admin_required
 def close_cancellation(cancellation_id):
     item = row('SELECT * FROM cancellations WHERE id=?', (cancellation_id,))
     reason = request.form.get('reason', '').strip()
@@ -702,14 +707,21 @@ def edit_diagnostic(diagnostic_id):
 @app.route('/projetos', methods=['GET','POST'])
 def projects():
     if request.method == 'POST':
-        client = int(request.form['client_id']); row('SELECT id FROM clients WHERE id=?', (client,))
+        client = request.form.get('client_id', type=int)
+        if not client or not db().execute('SELECT 1 FROM clients WHERE id=? AND active=1', (client,)).fetchone(): abort(400, 'Cliente ativo obrigatório')
         name = request.form.get('name','').strip(); model = request.form.get('model')
         if not name or model not in ('aluguel','venda'): abort(400)
         total = cents(request.form['total']); default_entry = int(entry(Decimal(total)/100)[0]*100)
         down = cents(request.form['entry']) if request.form.get('entry','').strip() else default_entry
         if down > total: abort(400)
-        due = iso(request.form['entry_due'])
-        cur = db().execute('INSERT INTO projects(client_id,name,description,kind,model,status,total_cents,entry_cents,monthly_cents,expected,site,repo,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', (client,name,request.form.get('description',''),request.form.get('kind',''),model,'aguardando entrada',total,down,cents(request.form.get('monthly','0') or '0'),request.form.get('expected') or None,request.form.get('site',''),request.form.get('repo',''),request.form.get('notes','')))
+        due = iso(request.form.get('entry_due'))
+        monthly = cents(request.form.get('monthly','0') or '0')
+        if model == 'venda' and monthly: abort(400, 'Venda não pode ter mensalidade')
+        expected_raw = request.form.get('expected', '').strip()
+        expected = iso(expected_raw) if expected_raw else None
+        site = checked_url(request.form.get('site', ''))
+        repo = checked_url(request.form.get('repo', ''))
+        cur = db().execute('INSERT INTO projects(client_id,name,description,kind,model,status,total_cents,entry_cents,monthly_cents,expected,site,repo,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', (client,name,request.form.get('description',''),request.form.get('kind',''),model,'aguardando entrada',total,down,monthly,expected,site,repo,request.form.get('notes','')))
         project = cur.lastrowid
         plan_id = request.form.get('plan_id', '').strip()
         if plan_id:
@@ -726,7 +738,11 @@ def projects():
 @app.get('/projetos/<int:project_id>')
 def project(project_id):
     p = row("SELECT p.*,c.name client,c.company,c.document,c.phone,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?", (date.today().isoformat(),project_id))
-    return render_template('project.html', p=p, stages=db().execute('SELECT * FROM stages WHERE project_id=?', (project_id,)).fetchall(), charges=db().execute('SELECT c.*,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c WHERE project_id=? ORDER BY due', (project_id,)).fetchall(), contracts=db().execute('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC', (project_id,)).fetchall(), today=date.today().isoformat())
+    safe_links = {}
+    for key in ('site', 'repo'):
+        try: safe_links[key] = checked_url(p[key] or '')
+        except HTTPException: safe_links[key] = ''
+    return render_template('project.html', p=p, safe_links=safe_links, stages=db().execute('SELECT * FROM stages WHERE project_id=?', (project_id,)).fetchall(), charges=db().execute('SELECT c.*,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c WHERE project_id=? ORDER BY due', (project_id,)).fetchall(), contracts=db().execute('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC', (project_id,)).fetchall(), today=date.today().isoformat())
 
 def financial_change(project_id, action, reason, before, after):
     db().execute('INSERT INTO project_financial_changes(project_id,action,reason,user_id,before_json,after_json) VALUES (?,?,?,?,?,?)', (project_id,action,reason,g.user['id'],json.dumps(before,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
@@ -849,7 +865,9 @@ def edit_project(project_id):
         if not name or not reason:
             abort(400, 'Nome e motivo são obrigatórios')
         expected = request.form.get('expected', '').strip()
-        changes = {'name': name, 'expected': iso(expected) if expected else None}
+        status = request.form.get('status', item['status'])
+        if status not in ('aguardando entrada', 'em negociação', 'em desenvolvimento', 'pausado', 'entregue', 'cancelado'): abort(400, 'Situação inválida')
+        changes = {'name': name, 'expected': iso(expected) if expected else None, 'status': status}
         for key in ('description', 'kind', 'notes'):
             changes[key] = request.form.get(key, '').strip()
         for key in ('site', 'repo'):
@@ -864,13 +882,14 @@ def edit_project(project_id):
             changes[key] = iso(raw) if raw else None
         if changes['domain_renewal'] and not domain: abort(400, 'Informe o domínio para registrar a renovação')
         if changes['hosting_renewal'] and not provider: abort(400, 'Informe a hospedagem para registrar a renovação')
-        db().execute('UPDATE projects SET name=:name,expected=:expected,description=:description,kind=:kind,notes=:notes,site=:site,repo=:repo,domain_name=:domain_name,domain_renewal=:domain_renewal,hosting_provider=:hosting_provider,hosting_renewal=:hosting_renewal WHERE id=:id', {**changes, 'id': project_id})
+        db().execute('UPDATE projects SET name=:name,status=:status,expected=:expected,description=:description,kind=:kind,notes=:notes,site=:site,repo=:repo,domain_name=:domain_name,domain_renewal=:domain_renewal,hosting_provider=:hosting_provider,hosting_renewal=:hosting_renewal WHERE id=:id', {**changes, 'id': project_id})
         record_change('projeto corrigido', item, reason, changes)
         db().commit()
         return redirect(url_for('edit_project', project_id=project_id))
     return render_template('edit_project.html', item=item, history=change_history('projeto corrigido', project_id))
 
 @app.route('/projetos/<int:project_id>/plano', methods=['GET', 'POST'])
+@admin_required
 def project_plan(project_id):
     item = row('SELECT * FROM projects WHERE id=?', (project_id,))
     if request.method == 'POST':
@@ -953,7 +972,7 @@ def deliver(project_id):
     db().execute('BEGIN IMMEDIATE')
     p = row('SELECT * FROM projects WHERE id=?', (project_id,))
     if p['status'] == 'cancelado': abort(409, 'Projeto cancelado.')
-    if p['delivered']: abort(409, 'Entrega já registrada; correção ainda não implementada.')
+    if p['delivered']: abort(409, 'Entrega já registrada; use Entrega e condições financeiras para solicitar correção quando permitida.')
     if db().execute("SELECT 1 FROM charges WHERE project_id=? AND kind IN ('restante','mensalidade') LIMIT 1", (project_id,)).fetchone():
         abort(409, 'Já existem cobranças de entrega ou mensalidades; é necessária revisão manual.')
     delivery = date.fromisoformat(iso(request.form.get('delivered')))
@@ -1024,7 +1043,7 @@ def charge(charge_id):
         suggested_at_payment = suggestion(date.fromisoformat(paid_on), applied_rate)
         db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_rate_pct,interest_calculated_on,interest_through_date,interest_suggested_cents,interest_applied) VALUES (?,?,?,?,?,?,?,?,?,?,?)', (charge_id,principal,interest_cents,paid_on,method,request.form.get('note',''),str(applied_rate),today.isoformat(),paid_on,int(suggested_at_payment*100),int(bool(request.form.get('charge_interest')))))
         audit('pagamento registrado', str(charge_id)); db().commit(); return redirect(url_for('charge', charge_id=charge_id))
-    return render_template('charge.html', c=c, pays=pays, balance=balance, suggested=suggested, rate=rate, today=today.isoformat())
+    return render_template('charge.html', c=c, pays=pays, balance=balance, suggested_cents=int(suggested * 100), rate=rate, today=today.isoformat())
 
 @app.post('/pagamentos/<int:payment_id>/estornar')
 @admin_required
@@ -1386,9 +1405,9 @@ def operational_pdf():
 @app.get('/exportar.csv')
 def export_csv():
     out=io.StringIO(newline=''); writer=csv.writer(out)
-    writer.writerow(['cliente','projeto','tipo','vencimento','valor_centavos','pago_centavos'])
-    for item in db().execute('SELECT cl.name,p.name,c.kind,c.due,c.amount_cents,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id'):
-        writer.writerow([csv_safe(v) for v in item])
+    writer.writerow(['cliente','projeto','tipo','vencimento','valor_centavos','pago_centavos','cancelada','saldo_centavos'])
+    for item in db().execute('SELECT cl.name,p.name,c.kind,c.due,c.amount_cents,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid,c.cancelled FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id'):
+        writer.writerow([csv_safe(v) for v in (*item[:6], 'sim' if item['cancelled'] else 'não', 0 if item['cancelled'] else max(0,item['amount_cents']-item['paid']))])
     return send_file(io.BytesIO(out.getvalue().encode('utf-8-sig')),mimetype='text/csv',as_attachment=True,download_name='cobrancas.csv')
 
 if __name__ == '__main__':

@@ -11,7 +11,7 @@ if __name__ == '__main__':
     with app.app_context():
         init_db()
         if db().execute('SELECT count(*) FROM users').fetchone()[0]:
-            sys.exit('Administrador já existe; criação adicional ainda não implementada.')
+            sys.exit('Já há usuários; um administrador pode criar outros em /usuarios.')
         email = input('E-mail do administrador: ').strip().lower()
         password = getpass.getpass('Senha (mínimo 12 caracteres): ')
         confirm = getpass.getpass('Confirme a senha: ')
