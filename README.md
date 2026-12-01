@@ -23,7 +23,15 @@ Testes: `python -m pytest -q` (banco temporário). Nunca coloque banco, segredos
 
 Depois de entrar como administrador, use **Usuários** para criar contas de membro ou administrador com senha inicial de pelo menos 12 caracteres. Combine a senha por um canal seguro fora do sistema. Somente administradores gerenciam contas; membros acessam os dados operacionais. A desativação revoga sessões e o último administrador ativo é protegido. Não há cadastro público. Cinco falhas em até 15 minutos bloqueiam por 15 minutos a conta e a origem; no servidor local, várias pessoas podem compartilhar a mesma origem e ser bloqueadas juntas. Os limites persistem no banco. A auditoria registra eventos e identificadores, sem senhas. Desativação ou reativação não restaura sessões anteriores.
 
-Recuperação por e-mail não foi implementada: exige serviço de envio configurado e fluxo de recuperação seguro; nenhum envio é simulado. Se a senha do único administrador for perdida, ainda não existe procedimento de recuperação implementado. Não implante o aplicativo na internet.
+Em **Trocar senha**, informe a senha atual e confirme a nova; todas as sessões são encerradas. As tentativas erradas compartilham o limite de login. A recuperação por e-mail não está configurada nem implementada e nenhum envio é simulado.
+
+Para recuperar uma conta ativa, uma pessoa com acesso confiável ao computador e ao banco pode executar no terminal local, com o ambiente virtual e o mesmo `HEISUS_SECRET` e `HEISUS_DB` usados pelo aplicativo:
+
+```powershell
+python recover_password.py
+```
+
+Informe o e-mail, confirme digitando `REDEFINIR` e digite a nova senha duas vezes no terminal; a entrada da senha fica oculta. O procedimento revoga todas as sessões da conta e registra a operação sem a senha. A recuperação não apaga bloqueios de tentativas: aguarde sua expiração. Proteja o acesso ao computador e aos arquivos do banco, pois esse acesso permite redefinir senhas. Não implante o aplicativo na internet.
 
 ## Implementado
 
@@ -31,7 +39,7 @@ Autenticação local com senha em hash, sessão, proteção CSRF e rotas protegi
 
 ## Limitações e trabalho pendente
 
-- Não há recuperação de senha por e-mail, troca de senha no aplicativo, segundo fator ou auditoria de segurança completa. Não implantar na internet.
+- Não há recuperação de senha por e-mail, segundo fator ou auditoria de segurança completa. Não implantar na internet.
 - Clientes podem ser editados e arquivados. Projetos permitem corrigir dados descritivos, previsão e links; diagnósticos permitem corrigir seus campos. As correções exigem motivo e são registradas; projeto e diagnóstico mostram histórico com valores anteriores e novos. Não há correção de valores, modelo, cliente, entrega ou pagamentos; o histórico não substitui uma trilha de auditoria completa. Status dos projetos não é atualizado automaticamente por pagamentos ou etapas.
 - O primeiro vencimento padrão é um mês após a entrega, mas a interface não o pré-visualiza; pode ser informado manualmente. Gera apenas 12 cobranças, sem renovação automática ou correção futura. O dia original é o do primeiro vencimento informado. O cancelamento é manual: não altera nem cancela as cobranças existentes, inclusive futuras, que continuam aparecendo como abertas e exigem tratamento financeiro posterior. Não há execução automática no agendamento.
 - Juros sugeridos usam 5% fixos ao dia até a data atual. O cálculo acompanha principal parcial e desconta juros registrados como recebidos; não usar como valor definitivo sem conferência. A taxa de 5% ao dia e demais cláusulas precisam de revisão jurídica antes de qualquer cobrança ou contrato.

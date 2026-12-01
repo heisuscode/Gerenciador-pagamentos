@@ -119,6 +119,14 @@ def login_bucket(kind, value):
     digest = hmac.new(secret, (kind + ':' + value).encode('utf-8'), hashlib.sha256).hexdigest()
     return kind + ':' + digest
 
+def auth_limit_locked(buckets, now):
+    db().execute('DELETE FROM login_limits WHERE expires_at<=? AND locked_until<=?', (now, now))
+    return db().execute('SELECT 1 FROM login_limits WHERE bucket IN (?,?) AND locked_until>?', (*buckets, now)).fetchone() is not None
+
+def auth_limit_failure(buckets, now):
+    for bucket in buckets:
+        db().execute('INSERT INTO login_limits(bucket,failures,expires_at,locked_until) VALUES (?,1,?,0) ON CONFLICT(bucket) DO UPDATE SET failures=failures+1,locked_until=CASE WHEN failures+1>=5 THEN ? ELSE locked_until END', (bucket, now+900, now+900))
+
 @app.route('/login', methods=['GET','POST'])
 def login():
     if request.method == 'POST':
@@ -127,9 +135,7 @@ def login():
         now = int(time.time())
         buckets = (login_bucket('conta', email), login_bucket('origem', request.remote_addr or 'desconhecida'))
         db().execute('BEGIN IMMEDIATE')
-        db().execute('DELETE FROM login_limits WHERE expires_at<=? AND locked_until<=?', (now, now))
-        limited = db().execute('SELECT 1 FROM login_limits WHERE bucket IN (?,?) AND locked_until>?', (*buckets, now)).fetchone()
-        if limited:
+        if auth_limit_locked(buckets, now):
             db().commit()
             flash('Muitas tentativas. Aguarde 15 minutos e tente novamente.')
             return render_template('login.html'), 429
@@ -143,8 +149,7 @@ def login():
             session['user_id'] = user['id']
             session['session_version'] = user['session_version']
             return redirect(url_for('dashboard'))
-        for bucket in buckets:
-            db().execute('INSERT INTO login_limits(bucket,failures,expires_at,locked_until) VALUES (?,1,?,0) ON CONFLICT(bucket) DO UPDATE SET failures=failures+1,locked_until=CASE WHEN failures+1>=5 THEN ? ELSE locked_until END', (bucket, now+900, now+900))
+        auth_limit_failure(buckets, now)
         audit('login recusado', '{}')
         db().commit()
         flash('E-mail ou senha inválidos.')
@@ -154,6 +159,43 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for('login'))
+
+@app.route('/minha-senha', methods=['GET', 'POST'])
+def change_password():
+    if request.method == 'POST':
+        current = request.form.get('current_password', '')
+        new = request.form.get('new_password', '')
+        confirmation = request.form.get('password_confirm', '')
+        now = int(time.time())
+        buckets = (login_bucket('conta', g.user['email']), login_bucket('origem', request.remote_addr or 'desconhecida'))
+        db().execute('BEGIN IMMEDIATE')
+        item = row('SELECT * FROM users WHERE id=?', (g.user['id'],))
+        if not item['active'] or session.get('session_version') != item['session_version']:
+            db().rollback()
+            session.clear()
+            return redirect(url_for('login'))
+        if auth_limit_locked(buckets, now):
+            db().commit()
+            flash('Muitas tentativas. Aguarde 15 minutos e tente novamente.')
+            return render_template('change_password.html'), 429
+        if len(current) > 1024 or not check_password_hash(item['password_hash'], current):
+            auth_limit_failure(buckets, now)
+            audit('troca de senha recusada', json.dumps({'usuario_id': item['id']}))
+            db().commit()
+            flash('Não foi possível confirmar a senha atual.')
+            return render_template('change_password.html'), 400
+        if len(new) < 12 or len(new) > 1024 or new != confirmation or new == current:
+            db().rollback()
+            flash('Informe uma nova senha diferente, com 12 a 1024 caracteres, e confirme-a.')
+            return render_template('change_password.html'), 400
+        db().execute('UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?', (generate_password_hash(new), item['id']))
+        db().executemany('DELETE FROM login_limits WHERE bucket=?', [(bucket,) for bucket in buckets])
+        audit('senha alterada', json.dumps({'usuario_id': item['id']}))
+        db().commit()
+        session.clear()
+        flash('Senha alterada. Entre novamente em todos os dispositivos.')
+        return redirect(url_for('login'))
+    return render_template('change_password.html')
 
 @app.route('/usuarios', methods=['GET', 'POST'])
 @admin_required

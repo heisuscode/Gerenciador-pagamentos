@@ -254,3 +254,45 @@ def test_login_limits_survive_sessions_and_expire(client, monkeypatch):
     with app.app_context():
         values = ' '.join(str(tuple(r)) for r in db().execute('SELECT * FROM login_limits'))
         assert 'admin@example.test' not in values and 'errada' not in values
+
+def test_password_change_csrf_limit_and_revocation(client, monkeypatch):
+    import app as module
+    clock = [1000000]
+    monkeypatch.setattr(module.time, 'time', lambda: clock[0])
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/minha-senha')
+    old_cookie = client.get_cookie('session').value
+    assert client.post('/minha-senha', data={'current_password': 'x'}).status_code == 403
+    for _ in range(5):
+        assert post(client, '/minha-senha', current_password='senha errada', new_password='nova senha segura', password_confirm='nova senha segura').status_code == 400
+    assert post(client, '/minha-senha', current_password='uma senha longa de teste', new_password='nova senha segura', password_confirm='nova senha segura').status_code == 429
+    clock[0] += 901
+    assert post(client, '/minha-senha', current_password='uma senha longa de teste', new_password='curta', password_confirm='curta').status_code == 400
+    assert post(client, '/minha-senha', current_password='uma senha longa de teste', new_password='nova senha segura', password_confirm='diferente').status_code == 400
+    assert post(client, '/minha-senha', current_password='uma senha longa de teste', new_password='nova senha segura', password_confirm='nova senha segura').status_code == 302
+    client.set_cookie('session', old_cookie)
+    assert client.get('/').status_code == 302
+    client.get('/login')
+    assert post(client, '/login', email='admin@example.test', password='uma senha longa de teste').status_code == 200
+    assert post(client, '/login', email='admin@example.test', password='nova senha segura').status_code == 302
+    with app.app_context():
+        details = ' '.join(r[0] or '' for r in db().execute('SELECT details FROM audit'))
+        assert 'nova senha segura' not in details and 'senha errada' not in details
+
+def test_local_password_recovery(client):
+    from recover_password import reset_local_password
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    with app.app_context():
+        with pytest.raises(ValueError):
+            reset_local_password('missing@example.test', 'nova senha segura', 'nova senha segura')
+        with pytest.raises(ValueError):
+            reset_local_password('admin@example.test', 'nova senha segura', 'não confere')
+        reset_local_password('admin@example.test', 'recuperação segura', 'recuperação segura')
+        audit_entry = db().execute("SELECT details FROM audit WHERE event='senha recuperada localmente'").fetchone()[0]
+        assert 'recuperação segura' not in audit_entry
+    assert client.get('/').status_code == 302
+    client.get('/login')
+    assert post(client, '/login', email='admin@example.test', password='uma senha longa de teste').status_code == 200
+    assert post(client, '/login', email='admin@example.test', password='recuperação segura').status_code == 302
