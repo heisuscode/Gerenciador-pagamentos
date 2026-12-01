@@ -45,7 +45,7 @@ def test_full_scenario(client):
     assert post(client,'/diagnosticos',client_id='1',status='concluído',realized='sim').status_code == 302
     assert post(client,'/projetos',client_id='1',name='Site',model='aluguel',total='200',monthly='150',entry_due='2025-01-01').status_code == 302
     assert post(client,'/cobrancas/1',principal='100',paid_on='2025-01-01',method='Pix').status_code == 302
-    assert post(client,'/etapas/1',status='concluída').status_code == 302
+    assert post(client,'/etapas/1',status='concluída', started='2025-01-01', completed='2025-01-02', approval_state='não aplicável', reason='Registro').status_code == 302
     assert post(client,'/projetos/1/contrato',body='Minuta revisável').status_code == 302
     assert client.get('/contratos/1/pdf').data.startswith(b'%PDF')
     assert post(client,'/projetos/1/entrega',delivered='2025-01-31',first_due='2025-02-28').status_code == 302
@@ -160,6 +160,7 @@ def test_upgrade_existing_database(tmp_path):
         old.executescript(Path('schema.sql').read_text(encoding='utf-8'))
         old.execute("INSERT INTO clients(name) VALUES ('Cliente anterior')")
         old.execute("INSERT INTO projects(client_id,name,model,status,total_cents,entry_cents) VALUES (1,'Antigo','venda','entregue',10000,5000)")
+        old.execute("INSERT INTO stages(project_id,name,status,started,approval,checklist) VALUES (1,'Design','em andamento','2025-01-01','Anotação antiga','Item antigo')")
         old.execute("INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (1,'entrada',5000,'2025-01-01')")
         old.execute("INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method) VALUES (1,5000,100,'2025-01-01','Pix')")
     app.config.update(TESTING=True, SECRET_KEY='x'*40, DATABASE=str(path))
@@ -168,10 +169,12 @@ def test_upgrade_existing_database(tmp_path):
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 6
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 7
         old_payment = db().execute('SELECT interest_cents,interest_rate_pct,interest_calculated_on FROM payments').fetchone()
         assert old_payment[:] == (100, None, None)
         assert db().execute('SELECT daily_rate_pct FROM finance_settings').fetchone()[0] == '5'
+        legacy = db().execute('SELECT approval,checklist,approval_state,approval_date,approval_by FROM stages').fetchone()
+        assert legacy[:] == ('Anotação antiga', 'Item antigo', 'não informado', None, None)
 
 def test_plan_snapshot_individual_values_and_contract_versions(client):
     client.get('/login')
@@ -422,8 +425,8 @@ def test_operational_and_financial_status_plan_filters(client):
     post(client, '/diagnosticos', client_id='2', status='pendente', realized='não', requested='2025-01-02')
     post(client, '/projetos', client_id='1', name='Projeto A', model='aluguel', total='200', monthly='150', entry_due='2025-01-01', plan_id='1')
     post(client, '/projetos', client_id='2', name='Projeto B', model='venda', total='200', monthly='0', entry_due='2025-01-01', plan_id='2')
-    post(client, '/etapas/1', status='em andamento', started='2025-01-03')
-    post(client, '/etapas/6', status='concluída', started='2025-01-03')
+    post(client, '/etapas/1', status='em andamento', started='2025-01-03', approval_state='pendente', reason='Registro')
+    post(client, '/etapas/6', status='concluída', started='2025-01-03', completed='2025-01-04', approval_state='não aplicável', reason='Registro')
     with app.app_context():
         db().execute("UPDATE clients SET created_at='2025-01-01 12:00:00'")
         db().commit()
@@ -487,3 +490,40 @@ def test_dashboard_metrics_alerts_and_settings(client, monkeypatch):
     assert 'Alertas próximos: 0 dia(s)' in client.get('/').get_data(as_text=True)
     with app.app_context():
         assert db().execute('SELECT advance_days FROM alert_settings').fetchone()[0] == 0
+
+def test_stage_validation_history_and_access(client):
+    import json
+    assert client.get('/etapas/1/historico').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Cliente de teste')
+    post(client, '/projetos', client_id='1', name='Projeto de teste', model='venda', total='200', monthly='0', entry_due='2025-01-01')
+    base = dict(status='concluída', started='2025-01-02', completed='2025-01-03', approval_state='aprovado', approval_by='Responsável', approval_date='2025-01-03', reason='Aprovação registrada', checklist='Revisar; publicar', notes='Teste', approval='Por escrito')
+    assert client.post('/etapas/1', data=base).status_code == 403
+    assert post(client, '/etapas/1', **{**base, 'reason': ''}).status_code == 400
+    assert post(client, '/etapas/1', **{**base, 'completed': '2025-01-01'}).status_code == 400
+    assert post(client, '/etapas/1', **{**base, 'approval_date': '2025-01-01'}).status_code == 400
+    assert post(client, '/etapas/1', **{**base, 'approval_by': ''}).status_code == 400
+    assert post(client, '/etapas/1', **{**base, 'started': 'inválido'}).status_code == 400
+    assert post(client, '/etapas/1', **{**base, 'completed': '2999-01-01'}).status_code == 400
+    assert post(client, '/etapas/1', **{**base, 'status': 'aguardando aprovação'}).status_code == 400
+    assert post(client, '/etapas/1', **base).status_code == 302
+    assert post(client, '/etapas/999', **base).status_code == 404
+    history = client.get('/etapas/1/historico').get_data(as_text=True)
+    assert 'Aprovação registrada' in history and 'Responsável' in history
+    with app.app_context():
+        s = db().execute('SELECT * FROM stages WHERE id=1').fetchone()
+        assert (s['status'], s['approval_state'], s['approval_by'], s['approval_date'], s['checklist']) == ('concluída', 'aprovado', 'Responsável', '2025-01-03', 'Revisar; publicar')
+        h = json.loads(db().execute("SELECT details FROM audit WHERE event='etapa corrigida'").fetchone()[0])
+        assert h['usuario_id'] == 1 and h['motivo'] == 'Aprovação registrada'
+        assert h['anterior']['status'] == 'não iniciada' and h['novo']['approval_state'] == 'aprovado'
+    post(client, '/usuarios', email='membro-etapa@example.test', password='senha longa de teste', password_confirm='senha longa de teste', role='membro')
+    member = app.test_client()
+    member.get('/login')
+    post(member, '/login', email='membro-etapa@example.test', password='senha longa de teste')
+    member.get('/')
+    assert post(member, '/etapas/1', **{**base, 'reason': 'Correção do membro', 'notes': 'Atualizado'}).status_code == 302
+    with app.app_context():
+        h = json.loads(db().execute("SELECT details FROM audit WHERE event='etapa corrigida' ORDER BY id DESC").fetchone()[0])
+        assert h['usuario_id'] == 2 and h['anterior']['notes'] == 'Teste' and h['novo']['notes'] == 'Atualizado'

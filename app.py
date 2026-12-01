@@ -64,6 +64,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('006_alert_settings',)).fetchone():
         migration = (ROOT / 'migrations' / '006_alert_settings.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('006_alert_settings');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('007_stage_approval',)).fetchone():
+        migration = (ROOT / 'migrations' / '007_stage_approval.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('007_stage_approval');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -643,11 +646,40 @@ def project_plan(project_id):
 
 @app.post('/etapas/<int:stage_id>')
 def stage(stage_id):
+    status = request.form.get('status', '')
+    state = request.form.get('approval_state', '')
+    reason = request.form.get('reason', '').strip()
+    if status not in ('não iniciada','em andamento','aguardando aprovação','concluída') or state not in ('não informado','não aplicável','pendente','aprovado','rejeitado') or not reason:
+        abort(400, 'Situação, aprovação e motivo são obrigatórios')
+    dates = {}
+    for key in ('started', 'completed', 'approval_date'):
+        raw = request.form.get(key, '').strip()
+        dates[key] = iso(raw) if raw else None
+        if dates[key] and dates[key] > date.today().isoformat(): abort(400, 'Datas futuras não são permitidas')
+    started, completed, approved = dates['started'], dates['completed'], dates['approval_date']
+    approver = request.form.get('approval_by', '').strip()
+    if status == 'não iniciada' and (started or completed or approved or state in ('aprovado','rejeitado')): abort(400, 'Etapa não iniciada não pode ter datas ou decisão')
+    if status != 'não iniciada' and not started: abort(400, 'Informe o início da etapa')
+    if status == 'concluída' and not completed: abort(400, 'Informe a conclusão da etapa')
+    if status != 'concluída' and completed: abort(400, 'Conclusão exige etapa concluída')
+    if started and completed and completed < started: abort(400, 'Conclusão anterior ao início')
+    if state in ('aprovado','rejeitado'):
+        if not approved or not approver or (started and approved < started): abort(400, 'Informe responsável e data válida da decisão')
+    elif approved or approver:
+        abort(400, 'Data e responsável só se aplicam a aprovação ou rejeição')
+    if status == 'aguardando aprovação' and state != 'pendente': abort(400, 'A aprovação deve estar pendente')
+    changes = {'status': status, 'notes': request.form.get('notes', '').strip(), 'started': started, 'completed': completed, 'approval': request.form.get('approval', '').strip(), 'checklist': request.form.get('checklist', '').strip(), 'approval_state': state, 'approval_date': approved, 'approval_by': approver or None}
+    db().execute('BEGIN IMMEDIATE')
     stage_row = row('SELECT * FROM stages WHERE id=?', (stage_id,))
-    status = request.form.get('status')
-    if status not in ('não iniciada','em andamento','aguardando aprovação','concluída'): abort(400)
-    db().execute('UPDATE stages SET status=?,notes=?,started=?,completed=?,approval=?,checklist=? WHERE id=?', (status,request.form.get('notes',''),request.form.get('started') or None,request.form.get('completed') or None,request.form.get('approval',''),request.form.get('checklist',''),stage_id))
-    audit('etapa alterada', str(stage_id)); db().commit(); return redirect(url_for('project', project_id=stage_row['project_id']))
+    db().execute('UPDATE stages SET status=:status,notes=:notes,started=:started,completed=:completed,approval=:approval,checklist=:checklist,approval_state=:approval_state,approval_date=:approval_date,approval_by=:approval_by WHERE id=:id', {**changes, 'id': stage_id})
+    record_change('etapa corrigida', stage_row, reason, changes)
+    db().commit()
+    return redirect(url_for('project', project_id=stage_row['project_id']))
+
+@app.get('/etapas/<int:stage_id>/historico')
+def stage_history(stage_id):
+    item = row('SELECT s.*,p.name project FROM stages s JOIN projects p ON p.id=s.project_id WHERE s.id=?', (stage_id,))
+    return render_template('stage_history.html', item=item, history=change_history('etapa corrigida', stage_id))
 
 @app.post('/projetos/<int:project_id>/entrega')
 def deliver(project_id):
