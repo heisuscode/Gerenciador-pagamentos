@@ -169,9 +169,10 @@ def test_upgrade_existing_database(tmp_path):
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 7
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 8
         old_payment = db().execute('SELECT interest_cents,interest_rate_pct,interest_calculated_on FROM payments').fetchone()
         assert old_payment[:] == (100, None, None)
+        assert db().execute('SELECT count(*) FROM active_payments').fetchone()[0] == 1
         assert db().execute('SELECT daily_rate_pct FROM finance_settings').fetchone()[0] == '5'
         legacy = db().execute('SELECT approval,checklist,approval_state,approval_date,approval_by FROM stages').fetchone()
         assert legacy[:] == ('Anotação antiga', 'Item antigo', 'não informado', None, None)
@@ -527,3 +528,72 @@ def test_stage_validation_history_and_access(client):
     with app.app_context():
         h = json.loads(db().execute("SELECT details FROM audit WHERE event='etapa corrigida' ORDER BY id DESC").fetchone()[0])
         assert h['usuario_id'] == 2 and h['anterior']['notes'] == 'Teste' and h['novo']['notes'] == 'Atualizado'
+
+def test_void_payment_recalculates_and_preserves_history(client, monkeypatch):
+    import app as module
+    import sqlite3
+    class FixedDate(date):
+        @classmethod
+        def today(cls): return cls(2025, 1, 5)
+    monkeypatch.setattr(module, 'date', FixedDate)
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Cliente teste')
+    post(client, '/projetos', client_id='1', name='Aluguel', model='aluguel', total='200', monthly='150', entry_due='2024-01-01')
+    post(client, '/projetos/1/entrega', delivered='2024-12-01', first_due='2025-01-01')
+    post(client, '/cobrancas/3', principal='50', paid_on='2025-01-02', method='Pix', charge_interest='on', interest='5')
+    post(client, '/cobrancas/3', principal='25', paid_on='2025-01-03', method='Pix')
+    assert client.post('/pagamentos/1/estornar', data={'reason': 'Erro', 'confirm': 'sim'}).status_code == 403
+    assert post(client, '/pagamentos/1/estornar', reason='', confirm='sim').status_code == 400
+    assert post(client, '/pagamentos/1/estornar', reason='Erro').status_code == 400
+    assert post(client, '/pagamentos/1/estornar', reason='Lançamento incorreto', confirm='sim').status_code == 302
+    assert post(client, '/pagamentos/1/estornar', reason='Repetido', confirm='sim').status_code == 409
+    page = client.get('/cobrancas/3').get_data(as_text=True)
+    assert 'R$ 125,00' in page and 'R$ 27.50' in page and 'Lançamento incorreto' in page
+    report = client.get('/relatorios.csv?start=2025-01-01&end=2025-01-31').get_data(as_text=True)
+    assert 'Recebido,2500' in report
+    with app.test_request_context('/'):
+        data = module.dashboard_data()
+        assert data['received'] == 2500
+        assert data['revenue_months'][-1]['amount'] == 2500
+    with app.app_context():
+        assert db().execute('SELECT count(*) FROM payments').fetchone()[0] == 2
+        assert db().execute('SELECT count(*) FROM active_payments').fetchone()[0] == 1
+        void = db().execute('SELECT * FROM payment_voids').fetchone()
+        assert void['payment_id'] == 1 and void['user_id'] == 1 and void['reason'] == 'Lançamento incorreto'
+        with pytest.raises(sqlite3.IntegrityError): db().execute('DELETE FROM payments WHERE id=1')
+        with pytest.raises(sqlite3.IntegrityError): db().execute('UPDATE payments SET principal_cents=0 WHERE id=1')
+        with pytest.raises(sqlite3.IntegrityError): db().execute('DELETE FROM payment_voids WHERE id=1')
+    assert post(client, '/cobrancas/3', principal='126', paid_on='2025-01-05', method='Pix').status_code == 400
+    assert post(client, '/cobrancas/3', principal='30', paid_on='2025-01-05', method='Pix').status_code == 302
+    assert 'R$ 95,00' in client.get('/cobrancas/3').get_data(as_text=True)
+    post(client, '/usuarios', email='membro-void@example.test', password='senha longa de teste', password_confirm='senha longa de teste', role='membro')
+    member = app.test_client()
+    member.get('/login')
+    post(member, '/login', email='membro-void@example.test', password='senha longa de teste')
+    member.get('/')
+    assert post(member, '/pagamentos/2/estornar', reason='Teste', confirm='sim').status_code == 403
+
+def test_concurrent_void_only_once(client):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Cliente teste')
+    post(client, '/projetos', client_id='1', name='Projeto', model='venda', total='200', monthly='0', entry_due='2025-01-01')
+    post(client, '/cobrancas/1', principal='50', paid_on='2025-01-01', method='Pix')
+    clients = [app.test_client(), app.test_client()]
+    for c in clients:
+        c.get('/login')
+        post(c, '/login', email='admin@example.test', password='uma senha longa de teste')
+        c.get('/')
+    barrier = Barrier(2)
+    def attempt(c):
+        barrier.wait(timeout=5)
+        return post(c, '/pagamentos/1/estornar', reason='Correção', confirm='sim').status_code
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(attempt, clients)) == [302, 409]
+    with app.app_context():
+        assert db().execute('SELECT count(*) FROM payment_voids').fetchone()[0] == 1

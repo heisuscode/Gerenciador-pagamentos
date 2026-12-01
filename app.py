@@ -67,6 +67,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('007_stage_approval',)).fetchone():
         migration = (ROOT / 'migrations' / '007_stage_approval.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('007_stage_approval');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('008_payment_voids',)).fetchone():
+        migration = (ROOT / 'migrations' / '008_payment_voids.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('008_payment_voids');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -310,14 +313,14 @@ def dashboard_data():
     advance = db().execute('SELECT advance_days FROM alert_settings WHERE id=1').fetchone()[0]
     cutoff = (today + timedelta(days=advance)).isoformat()
     now = today.isoformat()
-    charges = db().execute("SELECT c.*,p.name project,cl.name client,c.amount_cents-coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) balance FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.cancelled=0 ORDER BY c.due,c.id").fetchall()
-    projects = db().execute("SELECT p.*,cl.name client,coalesce((SELECT sum(pay.principal_cents) FROM payments pay JOIN charges c ON c.id=pay.charge_id WHERE c.project_id=p.id AND c.kind='entrada' AND c.cancelled=0),0) entry_paid,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND s.status='concluída') done_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id) total_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND (s.started IS NOT NULL OR s.status!='não iniciada')) started_stages FROM projects p JOIN clients cl ON cl.id=p.client_id ORDER BY p.id DESC").fetchall()
+    charges = db().execute("SELECT c.*,p.name project,cl.name client,c.amount_cents-coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) balance FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.cancelled=0 ORDER BY c.due,c.id").fetchall()
+    projects = db().execute("SELECT p.*,cl.name client,coalesce((SELECT sum(pay.principal_cents) FROM active_payments pay JOIN charges c ON c.id=pay.charge_id WHERE c.project_id=p.id AND c.kind='entrada' AND c.cancelled=0),0) entry_paid,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND s.status='concluída') done_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id) total_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND (s.started IS NOT NULL OR s.status!='não iniciada')) started_stages FROM projects p JOIN clients cl ON cl.id=p.client_id ORDER BY p.id DESC").fetchall()
     diagnoses = db().execute('SELECT d.*,cl.name client FROM diagnostics d JOIN clients cl ON cl.id=d.client_id ORDER BY d.id DESC').fetchall()
     clients = db().execute('SELECT * FROM clients WHERE active=1 ORDER BY name').fetchall()
     contracts = db().execute("SELECT c.id,c.version,c.status,p.name project,cl.name client FROM contracts c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.status IN ('enviado','aguardando assinatura') ORDER BY c.id DESC").fetchall()
     cancellations = db().execute("SELECT x.id,x.status,x.desired_date,p.name project,p.id project_id FROM cancellations x JOIN projects p ON p.id=x.project_id WHERE x.status!='encerrado' ORDER BY x.desired_date").fetchall()
-    payments = db().execute('SELECT pay.paid_on,pay.method,pay.principal_cents,pay.interest_cents,c.id charge_id,c.kind,p.name project,cl.name client FROM payments pay JOIN charges c ON c.id=pay.charge_id JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id ORDER BY pay.paid_on DESC,pay.id DESC LIMIT 5').fetchall()
-    received = db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM payments WHERE paid_on>=? AND paid_on<=?', (start.isoformat(),end.isoformat())).fetchone()[0]
+    payments = db().execute('SELECT pay.paid_on,pay.method,pay.principal_cents,pay.interest_cents,c.id charge_id,c.kind,p.name project,cl.name client FROM active_payments pay JOIN charges c ON c.id=pay.charge_id JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id ORDER BY pay.paid_on DESC,pay.id DESC LIMIT 5').fetchall()
+    received = db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM active_payments WHERE paid_on>=? AND paid_on<=?', (start.isoformat(),end.isoformat())).fetchone()[0]
     open_charges = [c for c in charges if c['balance'] > 0]
     def charge_item(c):
         return {'label': c['client'] + ' · ' + c['project'] + ' · ' + c['kind'], 'detail': c['due'] + ' · ' + app.jinja_env.filters['brl'](c['balance']), 'url': url_for('charge', charge_id=c['id'])}
@@ -356,7 +359,7 @@ def dashboard_data():
     for offset in range(-5, 1):
         month_start = installment_day(start, offset)
         month_end = installment_day(month_start, 1) - timedelta(days=1)
-        total = db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM payments WHERE paid_on>=? AND paid_on<=?', (month_start.isoformat(), month_end.isoformat())).fetchone()[0]
+        total = db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM active_payments WHERE paid_on>=? AND paid_on<=?', (month_start.isoformat(), month_end.isoformat())).fetchone()[0]
         revenue_months.append({'label': month_start.strftime('%m/%Y'), 'start': month_start.isoformat(), 'end': month_end.isoformat(), 'amount': total})
     return {'groups': groups, 'today': now, 'advance': advance, 'start': start.isoformat(), 'end': end.isoformat(), 'predicted': sum(c['amount_cents'] for c in charges if start.isoformat() <= c['due'] <= end.isoformat()), 'received': received, 'pending': sum(c['balance'] for c in open_charges), 'rental_monthly': sum(p['monthly_cents'] for p in active_rentals), 'payments': payments, 'revenue_months': revenue_months, 'revenue_max': max([m['amount'] for m in revenue_months] + [1])}
 
@@ -480,7 +483,7 @@ def cancellation_context(project_id):
     project = row('SELECT p.*,c.name client FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?', (project_id,))
     if project['model'] != 'aluguel':
         abort(400, 'Cancelamento disponível somente para aluguel')
-    charges = db().execute("SELECT c.*, c.amount_cents-coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) balance FROM charges c WHERE c.project_id=? AND c.kind='mensalidade' AND c.cancelled=0 ORDER BY c.due", (project_id,)).fetchall()
+    charges = db().execute("SELECT c.*, c.amount_cents-coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) balance FROM charges c WHERE c.project_id=? AND c.kind='mensalidade' AND c.cancelled=0 ORDER BY c.due", (project_id,)).fetchall()
     cancellations = db().execute('SELECT * FROM cancellations WHERE project_id=? ORDER BY id DESC', (project_id,)).fetchall()
     return project, charges, cancellations
 
@@ -581,7 +584,7 @@ def projects():
 @app.get('/projetos/<int:project_id>')
 def project(project_id):
     p = row('SELECT p.*,c.name client,c.company,c.document,c.phone FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?', (project_id,))
-    return render_template('project.html', p=p, stages=db().execute('SELECT * FROM stages WHERE project_id=?', (project_id,)).fetchall(), charges=db().execute('SELECT c.*,coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) paid FROM charges c WHERE project_id=? ORDER BY due', (project_id,)).fetchall(), contracts=db().execute('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC', (project_id,)).fetchall(), today=date.today().isoformat())
+    return render_template('project.html', p=p, stages=db().execute('SELECT * FROM stages WHERE project_id=?', (project_id,)).fetchall(), charges=db().execute('SELECT c.*,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c WHERE project_id=? ORDER BY due', (project_id,)).fetchall(), contracts=db().execute('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC', (project_id,)).fetchall(), today=date.today().isoformat())
 
 @app.route('/projetos/<int:project_id>/editar', methods=['GET', 'POST'])
 def edit_project(project_id):
@@ -703,12 +706,13 @@ def charge(charge_id):
     if request.method == 'POST':
         db().execute('BEGIN IMMEDIATE')
     c = row('SELECT c.*,p.name project FROM charges c JOIN projects p ON p.id=c.project_id WHERE c.id=?', (charge_id,))
-    pays = db().execute('SELECT * FROM payments WHERE charge_id=? ORDER BY paid_on,id', (charge_id,)).fetchall()
-    balance = c['amount_cents'] - sum(x['principal_cents'] for x in pays)
+    pays = db().execute('SELECT p.*,v.id void_id,v.reason void_reason,v.user_id void_user_id,v.created_at void_created_at FROM payments p LEFT JOIN payment_voids v ON v.payment_id=p.id WHERE p.charge_id=? ORDER BY p.paid_on,p.id', (charge_id,)).fetchall()
+    active_pays = [p for p in pays if p['void_id'] is None]
+    balance = c['amount_cents'] - sum(x['principal_cents'] for x in active_pays)
     today = date.today(); due = date.fromisoformat(c['due'])
     rate = current_daily_rate()
     def suggestion(through, rate_pct):
-        prior = [x for x in pays if date.fromisoformat(x['paid_on']) <= through]
+        prior = [x for x in active_pays if date.fromisoformat(x['paid_on']) <= through]
         accrued = interest(Decimal(c['amount_cents'])/100, due, [(date.fromisoformat(x['paid_on']),Decimal(x['principal_cents'])/100) for x in prior], through, rate_pct/100) if c['kind']=='mensalidade' else Decimal(0)
         return max(Decimal(0), accrued - Decimal(sum(x['interest_cents'] for x in prior))/100)
     suggested = suggestion(today, rate)
@@ -722,6 +726,23 @@ def charge(charge_id):
         db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_rate_pct,interest_calculated_on,interest_through_date,interest_suggested_cents,interest_applied) VALUES (?,?,?,?,?,?,?,?,?,?,?)', (charge_id,principal,interest_cents,paid_on,method,request.form.get('note',''),str(applied_rate),today.isoformat(),paid_on,int(suggested_at_payment*100),int(bool(request.form.get('charge_interest')))))
         audit('pagamento registrado', str(charge_id)); db().commit(); return redirect(url_for('charge', charge_id=charge_id))
     return render_template('charge.html', c=c, pays=pays, balance=balance, suggested=suggested, rate=rate, today=today.isoformat())
+
+@app.post('/pagamentos/<int:payment_id>/estornar')
+@admin_required
+def void_payment(payment_id):
+    reason = request.form.get('reason', '').strip()
+    if not reason or len(reason) > 2000 or request.form.get('confirm') != 'sim':
+        abort(400, 'Confirmação e motivo são obrigatórios')
+    db().execute('BEGIN IMMEDIATE')
+    actor = db().execute("SELECT id FROM users WHERE id=? AND active=1 AND role='admin' AND session_version=?", (g.user['id'], session.get('session_version'))).fetchone()
+    if not actor: abort(403)
+    payment = row('SELECT * FROM payments WHERE id=?', (payment_id,))
+    if db().execute('SELECT 1 FROM payment_voids WHERE payment_id=?', (payment_id,)).fetchone():
+        abort(409, 'Recebimento já estornado')
+    db().execute('INSERT INTO payment_voids(payment_id,reason,user_id) VALUES (?,?,?)', (payment_id, reason, actor['id']))
+    audit('recebimento estornado', json.dumps({'pagamento_id': payment_id, 'cobranca_id': payment['charge_id'], 'usuario_id': actor['id'], 'motivo': reason}, ensure_ascii=False))
+    db().commit()
+    return redirect(url_for('charge', charge_id=payment['charge_id']))
 
 @app.route('/projetos/<int:project_id>/contrato', methods=['GET','POST'])
 def contract(project_id):
@@ -863,7 +884,7 @@ def report_filters(args):
     if len(result['project_status']) > 100: abort(400, 'Filtro inválido')
     return result
 
-CHARGE_STATUS = "CASE WHEN c.cancelled=1 THEN 'cancelada' WHEN coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0)>=c.amount_cents THEN 'paga' WHEN c.due<date('now','localtime') THEN 'atrasada' WHEN coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0)>0 THEN 'parcialmente paga' ELSE 'pendente' END"
+CHARGE_STATUS = "CASE WHEN c.cancelled=1 THEN 'cancelada' WHEN coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0)>=c.amount_cents THEN 'paga' WHEN c.due<date('now','localtime') THEN 'atrasada' WHEN coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0)>0 THEN 'parcialmente paga' ELSE 'pendente' END"
 
 def project_conditions(filters):
     where, params = [], []
@@ -893,7 +914,7 @@ def financial_report(filters):
             if filters[key]:
                 charge_where.append('c.due' + op + '?')
                 charge_args.append(filters[key])
-        charges = db().execute('SELECT c.id,c.kind,c.due,c.amount_cents,c.cancelled,' + CHARGE_STATUS + ' charge_status,cl.name client,p.name project,coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) paid FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(charge_where) + ' ORDER BY c.due,c.id', charge_args).fetchall()
+        charges = db().execute('SELECT c.id,c.kind,c.due,c.amount_cents,c.cancelled,' + CHARGE_STATUS + ' charge_status,cl.name client,p.name project,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(charge_where) + ' ORDER BY c.due,c.id', charge_args).fetchall()
     payment_where = [base]
     payment_args = list(params)
     for key, op in (('start', '>='), ('end', '<=')):
@@ -903,7 +924,7 @@ def financial_report(filters):
     if filters['method']:
         payment_where.append('pay.method=?')
         payment_args.append(filters['method'])
-    payments = db().execute('SELECT pay.paid_on,pay.method,pay.principal_cents,pay.interest_cents,cl.name client,p.name project,c.kind FROM payments pay JOIN charges c ON c.id=pay.charge_id JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(payment_where) + ' ORDER BY pay.paid_on,pay.id', payment_args).fetchall()
+    payments = db().execute('SELECT pay.paid_on,pay.method,pay.principal_cents,pay.interest_cents,cl.name client,p.name project,c.kind FROM active_payments pay JOIN charges c ON c.id=pay.charge_id JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(payment_where) + ' ORDER BY pay.paid_on,pay.id', payment_args).fetchall()
     return {'charges': charges, 'payments': payments,
             'forecast': sum(c['amount_cents'] for c in charges if not c['cancelled']) if not filters['method'] else None,
             'pending': sum(max(0, c['amount_cents']-c['paid']) for c in charges if not c['cancelled']) if not filters['method'] else None,
@@ -928,7 +949,7 @@ def reports_csv():
     write(['Relatório financeiro', 'Centavos', 'Período de vencimento para cobranças; de pagamento para recebimentos'])
     write(['Início', filters['start'], 'Fim', filters['end'], 'Cliente ID', filters['client_id'], 'Projeto ID', filters['project_id'], 'Forma', filters['method']])
     write(['Plano ID', filters['plan_id'], 'Modelo', filters['model'], 'Situação do projeto', filters['project_status'], 'Situação da cobrança atual', filters['charge_status']])
-    write(['Pendente é o saldo atual das cobranças selecionadas; valores de cobrança são indisponíveis ao filtrar por forma.'])
+    write(['Pendente é o saldo atual; estornos lógicos são excluídos retroativamente. Valores de cobrança são indisponíveis ao filtrar por forma.'])
     write(['Previsto', data['forecast'] if data['forecast'] is not None else 'não aplicável'])
     write(['Recebido', data['received']])
     write(['Pendente', data['pending'] if data['pending'] is not None else 'não aplicável'])
@@ -952,7 +973,7 @@ def reports_pdf():
     def money_text(value): return app.jinja_env.filters['brl'](value) if value is not None else 'não aplicável'
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=30, rightMargin=30, topMargin=30, bottomMargin=30)
-    elements = [Paragraph('Relatório financeiro', styles['Title']), text('Cobranças por vencimento; recebimentos por data de pagamento. Pendente é o saldo atual das cobranças selecionadas. Sem juros sugeridos. Valores de cobrança não se aplicam ao filtro por forma. Recebimentos incluem pagamentos de cobranças canceladas.'), text('Filtros: início ' + (filters['start'] or 'todos') + ', fim ' + (filters['end'] or 'todos') + ', cliente ID ' + (filters['client_id'] or 'todos') + ', projeto ID ' + (filters['project_id'] or 'todos') + ', forma ' + (filters['method'] or 'todas')), Spacer(1, 8), text('Previsto: ' + money_text(data['forecast']) + ' | Recebido: ' + money_text(data['received']) + ' | Pendente: ' + money_text(data['pending'])), Spacer(1, 8)]
+    elements = [Paragraph('Relatório financeiro', styles['Title']), text('Cobranças por vencimento; recebimentos por data de pagamento. Pendente é o saldo atual das cobranças selecionadas. Estornos lógicos são excluídos retroativamente. Sem juros sugeridos. Valores de cobrança não se aplicam ao filtro por forma. Recebimentos incluem pagamentos de cobranças canceladas.'), text('Filtros: início ' + (filters['start'] or 'todos') + ', fim ' + (filters['end'] or 'todos') + ', cliente ID ' + (filters['client_id'] or 'todos') + ', projeto ID ' + (filters['project_id'] or 'todos') + ', forma ' + (filters['method'] or 'todas')), Spacer(1, 8), text('Previsto: ' + money_text(data['forecast']) + ' | Recebido: ' + money_text(data['received']) + ' | Pendente: ' + money_text(data['pending'])), Spacer(1, 8)]
     elements.insert(2, text('Plano ID: ' + (filters['plan_id'] or 'todos') + ' · Modelo: ' + (filters['model'] or 'todos') + ' · Situação do projeto: ' + (filters['project_status'] or 'todas') + ' · Situação atual da cobrança: ' + (filters['charge_status'] or 'todas')))
     elements.append(Paragraph('Cobranças', styles['Heading2']))
     for c in data['charges']:
@@ -1054,7 +1075,7 @@ def operational_pdf():
 def export_csv():
     out=io.StringIO(newline=''); writer=csv.writer(out)
     writer.writerow(['cliente','projeto','tipo','vencimento','valor_centavos','pago_centavos'])
-    for item in db().execute('SELECT cl.name,p.name,c.kind,c.due,c.amount_cents,coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id'):
+    for item in db().execute('SELECT cl.name,p.name,c.kind,c.due,c.amount_cents,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id'):
         writer.writerow([csv_safe(v) for v in item])
     return send_file(io.BytesIO(out.getvalue().encode('utf-8-sig')),mimetype='text/csv',as_attachment=True,download_name='cobrancas.csv')
 
