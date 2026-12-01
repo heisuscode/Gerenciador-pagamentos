@@ -54,6 +54,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('004_contract_signatures',)).fetchone():
         migration = (ROOT / 'migrations' / '004_contract_signatures.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('004_contract_signatures');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('005_interest_settings',)).fetchone():
+        migration = (ROOT / 'migrations' / '005_interest_settings.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('005_interest_settings');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -95,6 +98,19 @@ def cents(raw):
     except (InvalidOperation, ValueError, AttributeError):
         abort(400, 'Valor inválido')
 
+def daily_rate(raw):
+    try:
+        value = Decimal(raw.strip().replace(',', '.'))
+        if not value.is_finite() or value < 0 or value > 100 or value.as_tuple().exponent < -4:
+            raise ValueError()
+        return value
+    except (InvalidOperation, ValueError, AttributeError):
+        abort(400, 'Taxa inválida')
+
+def current_daily_rate():
+    return daily_rate(db().execute('SELECT daily_rate_pct FROM finance_settings WHERE id=1').fetchone()[0])
+
+
 def iso(value):
     try:
         return date.fromisoformat(value).isoformat()
@@ -117,6 +133,23 @@ def admin_required(view):
             abort(403)
         return view(*args, **kwargs)
     return wrapped
+
+@app.route('/configuracoes/juros', methods=['GET', 'POST'])
+@admin_required
+def interest_settings():
+    if request.method == 'POST':
+        rate = daily_rate(request.form.get('daily_rate_pct', ''))
+        reason = request.form.get('reason', '').strip()
+        if not reason: abort(400, 'Motivo obrigatório')
+        db().execute('BEGIN IMMEDIATE')
+        old_rate = str(current_daily_rate())
+        db().execute('UPDATE finance_settings SET daily_rate_pct=? WHERE id=1', (str(rate),))
+        audit('taxa de juros alterada', json.dumps({'usuario_id': g.user['id'], 'anterior': old_rate, 'nova': str(rate), 'motivo': reason}, ensure_ascii=False))
+        db().commit()
+        return redirect(url_for('interest_settings'))
+    history = db().execute("SELECT details,created_at FROM audit WHERE event='taxa de juros alterada' ORDER BY id DESC").fetchall()
+    return render_template('interest_settings.html', rate=current_daily_rate(), history=history)
+
 
 def login_bucket(kind, value):
     secret = str(app.config['SECRET_KEY']).encode('utf-8')
@@ -555,20 +588,28 @@ def deliver(project_id):
 
 @app.route('/cobrancas/<int:charge_id>', methods=['GET','POST'])
 def charge(charge_id):
+    if request.method == 'POST':
+        db().execute('BEGIN IMMEDIATE')
     c = row('SELECT c.*,p.name project FROM charges c JOIN projects p ON p.id=c.project_id WHERE c.id=?', (charge_id,))
     pays = db().execute('SELECT * FROM payments WHERE charge_id=? ORDER BY paid_on,id', (charge_id,)).fetchall()
     balance = c['amount_cents'] - sum(x['principal_cents'] for x in pays)
     today = date.today(); due = date.fromisoformat(c['due'])
-    accrued = interest(Decimal(c['amount_cents'])/100, due, [(date.fromisoformat(x['paid_on']),Decimal(x['principal_cents'])/100) for x in pays], today) if c['kind']=='mensalidade' else Decimal(0)
-    suggested = max(Decimal(0), accrued - Decimal(sum(x['interest_cents'] for x in pays))/100)
+    rate = current_daily_rate()
+    def suggestion(through, rate_pct):
+        prior = [x for x in pays if date.fromisoformat(x['paid_on']) <= through]
+        accrued = interest(Decimal(c['amount_cents'])/100, due, [(date.fromisoformat(x['paid_on']),Decimal(x['principal_cents'])/100) for x in prior], through, rate_pct/100) if c['kind']=='mensalidade' else Decimal(0)
+        return max(Decimal(0), accrued - Decimal(sum(x['interest_cents'] for x in prior))/100)
+    suggested = suggestion(today, rate)
     if request.method == 'POST':
         paid_on = iso(request.form.get('paid_on')); principal = cents(request.form.get('principal','0'))
         interest_cents = cents(request.form.get('interest','0')) if request.form.get('charge_interest') else 0
+        applied_rate = daily_rate(request.form.get('interest_rate_pct', str(rate)))
         method = request.form.get('method','')
-        if c['cancelled'] or principal > balance or principal+interest_cents <= 0 or method not in ('Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'): abort(400)
-        db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note) VALUES (?,?,?,?,?,?)', (charge_id,principal,interest_cents,paid_on,method,request.form.get('note','')))
+        if c['cancelled'] or principal > balance or principal+interest_cents <= 0 or (interest_cents and c['kind'] != 'mensalidade') or method not in ('Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'): abort(400)
+        suggested_at_payment = suggestion(date.fromisoformat(paid_on), applied_rate)
+        db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_rate_pct,interest_calculated_on,interest_through_date,interest_suggested_cents,interest_applied) VALUES (?,?,?,?,?,?,?,?,?,?,?)', (charge_id,principal,interest_cents,paid_on,method,request.form.get('note',''),str(applied_rate),today.isoformat(),paid_on,int(suggested_at_payment*100),int(bool(request.form.get('charge_interest')))))
         audit('pagamento registrado', str(charge_id)); db().commit(); return redirect(url_for('charge', charge_id=charge_id))
-    return render_template('charge.html', c=c, pays=pays, balance=balance, suggested=suggested, today=today.isoformat())
+    return render_template('charge.html', c=c, pays=pays, balance=balance, suggested=suggested, rate=rate, today=today.isoformat())
 
 @app.route('/projetos/<int:project_id>/contrato', methods=['GET','POST'])
 def contract(project_id):

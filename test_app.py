@@ -159,13 +159,19 @@ def test_upgrade_existing_database(tmp_path):
     with sqlite3.connect(path) as old:
         old.executescript(Path('schema.sql').read_text(encoding='utf-8'))
         old.execute("INSERT INTO clients(name) VALUES ('Cliente anterior')")
+        old.execute("INSERT INTO projects(client_id,name,model,status,total_cents,entry_cents) VALUES (1,'Antigo','venda','entregue',10000,5000)")
+        old.execute("INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (1,'entrada',5000,'2025-01-01')")
+        old.execute("INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method) VALUES (1,5000,100,'2025-01-01','Pix')")
     app.config.update(TESTING=True, SECRET_KEY='x'*40, DATABASE=str(path))
     with app.app_context():
         init_db()
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 4
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 5
+        old_payment = db().execute('SELECT interest_cents,interest_rate_pct,interest_calculated_on FROM payments').fetchone()
+        assert old_payment[:] == (100, None, None)
+        assert db().execute('SELECT daily_rate_pct FROM finance_settings').fetchone()[0] == '5'
 
 def test_plan_snapshot_individual_values_and_contract_versions(client):
     client.get('/login')
@@ -224,6 +230,8 @@ def test_user_administration_and_session_revocation(client):
     old_cookie = member.get_cookie('session').value
     assert member.get('/').status_code == 200
     assert member.get('/usuarios').status_code == 403
+    assert member.get('/configuracoes/juros').status_code == 403
+    assert post(member, '/configuracoes/juros', daily_rate_pct='20', reason='Teste').status_code == 403
     assert post(member, '/usuarios/1/situacao', active='0', reason='Teste', confirm='sim').status_code == 403
     assert post(client, '/usuarios/2/situacao', active='0', reason='Teste').status_code == 400
     assert post(client, '/usuarios/2/situacao', active='0', reason='Teste', confirm='sim').status_code == 302
@@ -337,3 +345,25 @@ def test_contract_signed_file_and_manual_verification(client):
         assert db().execute('SELECT body FROM contracts WHERE id=2').fetchone()[0] == 'Nova versão'
         with pytest.raises(sqlite3.IntegrityError):
             db().execute("UPDATE contracts SET body='modificado' WHERE id=1")
+
+def test_configurable_interest_partial_payments_and_history(client):
+    assert client.get('/configuracoes/juros').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    assert client.post('/configuracoes/juros', data={'daily_rate_pct': '2'}).status_code == 403
+    assert post(client, '/configuracoes/juros', daily_rate_pct='-1', reason='Teste').status_code == 400
+    assert post(client, '/configuracoes/juros', daily_rate_pct='NaN', reason='Teste').status_code == 400
+    post(client, '/clientes', name='Cliente')
+    post(client, '/projetos', client_id='1', name='Aluguel', model='aluguel', total='200', monthly='150', entry_due='2024-01-01')
+    post(client, '/projetos/1/entrega', delivered='2024-12-01', first_due='2025-01-01')
+    assert post(client, '/cobrancas/3', principal='50', paid_on='2025-01-03', method='Pix', charge_interest='on', interest='5', interest_rate_pct='5').status_code == 302
+    assert post(client, '/configuracoes/juros', daily_rate_pct='2', reason='Novo acordo').status_code == 302
+    assert post(client, '/cobrancas/3', principal='50', paid_on='2025-01-05', method='Pix', charge_interest='on', interest='3', interest_rate_pct='2').status_code == 302
+    assert post(client, '/configuracoes/juros', daily_rate_pct='1', reason='Revisão').status_code == 302
+    with app.app_context():
+        payments = db().execute('SELECT * FROM payments ORDER BY id').fetchall()
+        assert [(x['interest_cents'], x['interest_rate_pct'], x['interest_suggested_cents'], x['interest_through_date'], x['interest_applied']) for x in payments] == [(500, '5', 1500, '2025-01-03', 1), (300, '2', 500, '2025-01-05', 1)]
+        assert all(x['interest_calculated_on'] == date.today().isoformat() for x in payments)
+        assert db().execute('SELECT daily_rate_pct FROM finance_settings').fetchone()[0] == '1'
+    assert 'sugerido R$ 5,00' in client.get('/cobrancas/3').get_data(as_text=True)
