@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import os
 import secrets
 import sqlite3
@@ -7,6 +8,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from reportlab.lib.pagesizes import A4
@@ -135,7 +137,6 @@ def edit_client(client_id):
         fields = [request.form.get(k, '').strip() for k in ('company', 'document', 'phone', 'email', 'notes')]
         active = int(request.form.get('active') == '1')
         before = dict(client)
-        import json
         db().execute('UPDATE clients SET name=?,company=?,document=?,phone=?,email=?,notes=?,active=? WHERE id=?', [name] + fields + [active, client_id])
         audit('cliente corrigido', json.dumps({'id': client_id, 'motivo': reason, 'anterior': before}, ensure_ascii=False))
         db().commit()
@@ -152,6 +153,55 @@ def diagnostics():
         db().execute('INSERT INTO diagnostics(client_id,status,realized,requested,completed,mobile,speed,google_presence,contact,positives,problems,suggestions,link,sent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [client_id,status,int(request.form.get('realized') == 'sim')] + fields)
         audit('diagnóstico criado', str(client_id)); db().commit(); return redirect(url_for('diagnostics'))
     return render_template('diagnostics.html', clients=db().execute('SELECT * FROM clients WHERE active=1 ORDER BY name').fetchall(), rows=db().execute('SELECT d.*,c.name FROM diagnostics d JOIN clients c ON c.id=d.client_id ORDER BY d.id DESC').fetchall())
+
+def checked_url(value):
+    value = value.strip()
+    if value:
+        try:
+            parsed = urlsplit(value)
+            if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+                abort(400, 'Link inválido')
+        except ValueError:
+            abort(400, 'Link inválido')
+    return value
+
+def record_change(kind, item, reason, changes):
+    audit(kind, json.dumps({'id': item['id'], 'usuario_id': session['user_id'], 'motivo': reason,
+                            'anterior': {key: item[key] for key in changes}, 'novo': changes}, ensure_ascii=False))
+
+def change_history(kind, item_id):
+    entries = db().execute('SELECT details,created_at FROM audit WHERE event=? ORDER BY id DESC', (kind,)).fetchall()
+    result = []
+    for entry in entries:
+        try:
+            details = json.loads(entry['details'])
+            if isinstance(details, dict) and details.get('id') == item_id:
+                result.append({'created_at': entry['created_at'], **details})
+        except (TypeError, ValueError):
+            continue
+    return result
+
+@app.route('/diagnosticos/<int:diagnostic_id>/editar', methods=['GET', 'POST'])
+def edit_diagnostic(diagnostic_id):
+    item = row('SELECT * FROM diagnostics WHERE id=?', (diagnostic_id,))
+    if request.method == 'POST':
+        reason = request.form.get('reason', '').strip()
+        status = request.form.get('status', '')
+        realized = request.form.get('realized', '')
+        if not reason or status not in ('não solicitado', 'pendente', 'em análise', 'concluído', 'enviado') or realized not in ('sim', 'não'):
+            abort(400, 'Dados inválidos')
+        changes = {'status': status, 'realized': int(realized == 'sim')}
+        for key in ('requested', 'completed', 'sent'):
+            value = request.form.get(key, '').strip()
+            changes[key] = iso(value) if value else None
+        for key in ('mobile', 'speed', 'google_presence', 'contact', 'positives', 'problems', 'suggestions'):
+            changes[key] = request.form.get(key, '').strip()
+        changes['link'] = checked_url(request.form.get('link', ''))
+        db().execute('UPDATE diagnostics SET status=:status,realized=:realized,requested=:requested,completed=:completed,sent=:sent,mobile=:mobile,speed=:speed,google_presence=:google_presence,contact=:contact,positives=:positives,problems=:problems,suggestions=:suggestions,link=:link WHERE id=:id', {**changes, 'id': diagnostic_id})
+        record_change('diagnóstico corrigido', item, reason, changes)
+        db().commit()
+        return redirect(url_for('edit_diagnostic', diagnostic_id=diagnostic_id))
+    return render_template('edit_diagnostic.html', item=item, history=change_history('diagnóstico corrigido', diagnostic_id))
 
 @app.route('/projetos', methods=['GET','POST'])
 def projects():
@@ -174,6 +224,26 @@ def projects():
 def project(project_id):
     p = row('SELECT p.*,c.name client,c.company,c.document,c.phone FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?', (project_id,))
     return render_template('project.html', p=p, stages=db().execute('SELECT * FROM stages WHERE project_id=?', (project_id,)).fetchall(), charges=db().execute('SELECT c.*,coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) paid FROM charges c WHERE project_id=? ORDER BY due', (project_id,)).fetchall(), contracts=db().execute('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC', (project_id,)).fetchall(), today=date.today().isoformat())
+
+@app.route('/projetos/<int:project_id>/editar', methods=['GET', 'POST'])
+def edit_project(project_id):
+    item = row('SELECT * FROM projects WHERE id=?', (project_id,))
+    if request.method == 'POST':
+        name = request.form.get('name', '').strip()
+        reason = request.form.get('reason', '').strip()
+        if not name or not reason:
+            abort(400, 'Nome e motivo são obrigatórios')
+        expected = request.form.get('expected', '').strip()
+        changes = {'name': name, 'expected': iso(expected) if expected else None}
+        for key in ('description', 'kind', 'notes'):
+            changes[key] = request.form.get(key, '').strip()
+        for key in ('site', 'repo'):
+            changes[key] = checked_url(request.form.get(key, ''))
+        db().execute('UPDATE projects SET name=:name,expected=:expected,description=:description,kind=:kind,notes=:notes,site=:site,repo=:repo WHERE id=:id', {**changes, 'id': project_id})
+        record_change('projeto corrigido', item, reason, changes)
+        db().commit()
+        return redirect(url_for('edit_project', project_id=project_id))
+    return render_template('edit_project.html', item=item, history=change_history('projeto corrigido', project_id))
 
 @app.post('/etapas/<int:stage_id>')
 def stage(stage_id):

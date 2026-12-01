@@ -1,0 +1,1 @@
+<section class="panel"><h2>Histórico de alterações</h2>{% for h in history %}<details><summary>{{ h.created_at }} · Usuário {{ h.usuario_id }} · {{ h.motivo }}</summary><p>Antes: {{ h.anterior|tojson }}</p><p>Depois: {{ h.novo|tojson }}</p></details>{% else %}<p>Nenhuma alteração registrada.</p>{% endfor %}</section>

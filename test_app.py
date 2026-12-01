@@ -81,3 +81,33 @@ def test_client_edit_archive_and_audit(client):
         audit_row = db().execute("SELECT details FROM audit WHERE event='cliente corrigido'").fetchone()
         assert 'Original' in audit_row['details'] and 'Correção' in audit_row['details']
     assert b'arquivado' in client.get('/clientes').data
+
+def test_project_and_diagnostic_corrections(client):
+    import json
+    assert client.get('/projetos/1/editar').status_code == 302
+    assert client.get('/diagnosticos/1/editar').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Pessoa')
+    post(client, '/diagnosticos', client_id='1', status='pendente', mobile='Antes')
+    post(client, '/projetos', client_id='1', name='Antes', model='aluguel', total='200', monthly='150', entry_due='2025-01-01')
+    assert client.post('/projetos/1/editar', data={'name': 'X', 'reason': 'X'}).status_code == 403
+    assert post(client, '/projetos/1/editar', name='Novo', reason='', site='https://example.test').status_code == 400
+    assert post(client, '/projetos/1/editar', name='Novo', reason='Correção', site='javascript:alert(1)').status_code == 400
+    assert post(client, '/projetos/1/editar', name='Novo', reason='Correção', site='https://example.test', total='999', model='venda').status_code == 302
+    assert post(client, '/diagnosticos/1/editar', reason='Correção', status='inválido', realized='sim').status_code == 400
+    assert post(client, '/diagnosticos/1/editar', reason='Correção', status='concluído', realized='sim', completed='2025-99-01').status_code == 400
+    assert post(client, '/diagnosticos/1/editar', reason='Correção', status='concluído', realized='sim', completed='2025-01-01', mobile='Depois').status_code == 302
+    assert b'Corre' in client.get('/projetos/1/editar').data
+    assert b'Depois' in client.get('/diagnosticos/1/editar').data
+    assert client.get('/projetos/999/editar').status_code == 404
+    with app.app_context():
+        p = db().execute('SELECT * FROM projects WHERE id=1').fetchone()
+        assert (p['name'], p['model'], p['total_cents'], p['monthly_cents']) == ('Novo', 'aluguel', 20000, 15000)
+        assert db().execute('SELECT amount_cents FROM charges WHERE project_id=1').fetchone()[0] == 10000
+        history = [json.loads(r['details']) for r in db().execute("SELECT details FROM audit WHERE event IN ('projeto corrigido','diagnóstico corrigido') ORDER BY id")]
+        assert len(history) == 2
+        assert history[0]['anterior']['name'] == 'Antes' and history[0]['novo']['name'] == 'Novo'
+        assert history[1]['anterior']['mobile'] == 'Antes' and history[1]['novo']['mobile'] == 'Depois'
+        assert all(h['motivo'] == 'Correção' and h['usuario_id'] == 1 for h in history)
