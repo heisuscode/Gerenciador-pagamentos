@@ -405,3 +405,47 @@ def test_financial_reports_filters_partial_and_exports(client):
     assert client.get('/relatorios?method=inválido').status_code == 400
     assert client.get('/relatorios?client_id=1%20OR%201=1').status_code == 400
     assert client.get('/relatorios?client_id=999').status_code == 200
+
+def test_operational_and_financial_status_plan_filters(client):
+    import csv
+    import io
+    from pypdf import PdfReader
+    assert client.get('/relatorios/operacionais.csv').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='=Cliente A')
+    post(client, '/clientes', name='Cliente B')
+    post(client, '/diagnosticos', client_id='1', status='concluído', realized='sim', requested='2025-01-02')
+    post(client, '/diagnosticos', client_id='2', status='pendente', realized='não', requested='2025-01-02')
+    post(client, '/projetos', client_id='1', name='Projeto A', model='aluguel', total='200', monthly='150', entry_due='2025-01-01', plan_id='1')
+    post(client, '/projetos', client_id='2', name='Projeto B', model='venda', total='200', monthly='0', entry_due='2025-01-01', plan_id='2')
+    post(client, '/etapas/1', status='em andamento', started='2025-01-03')
+    post(client, '/etapas/6', status='concluída', started='2025-01-03')
+    with app.app_context():
+        db().execute("UPDATE clients SET created_at='2025-01-01 12:00:00'")
+        db().commit()
+    query = '?start=2025-01-01&end=2025-01-31&plan_id=1&model=aluguel&project_status=aguardando%20entrada'
+    page = client.get('/relatorios/operacionais' + query)
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert '=Cliente A' in html and '<td>Cliente B</td>' not in html and 'Realizados: 1' in html and 'Briefing' in html
+    rows = list(csv.reader(io.StringIO(client.get('/relatorios/operacionais.csv' + query).data.decode('utf-8-sig'))))
+    assert any(r[:2] == ['Cliente', "'=Cliente A"] for r in rows)
+    assert ['Contagem', 'Briefing', 'em andamento', '1'] in rows
+    pdf = client.get('/relatorios/operacionais.pdf' + query)
+    assert pdf.status_code == 200 and 'Projeto A' in ''.join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.data)).pages)
+    assert 'Nenhum diagnóstico' in client.get('/relatorios/operacionais' + query + '&diagnostic_status=pendente').get_data(as_text=True)
+    assert 'Nenhuma etapa' in client.get('/relatorios/operacionais' + query + '&stage_status=concluída').get_data(as_text=True)
+    assert 'Ativos: 0 · Inativos: 0' in client.get('/relatorios/operacionais' + query + '&client_status=inativo').get_data(as_text=True)
+    filtered = client.get('/relatorios.csv' + query + '&charge_status=atrasada').data.decode('utf-8-sig')
+    assert 'Projeto A' in filtered and 'Projeto B' not in filtered and 'atrasada' in filtered
+    with app.app_context():
+        db().execute('UPDATE charges SET cancelled=1 WHERE project_id=1')
+        db().commit()
+    cancelled = list(csv.reader(io.StringIO(client.get('/relatorios.csv' + query + '&charge_status=cancelada').data.decode('utf-8-sig'))))
+    assert ['Previsto', '0'] in cancelled and ['Pendente', '0'] in cancelled
+    assert any('cancelada' in r and 'Projeto A' in r for r in cancelled)
+    assert client.get('/relatorios?model=ilegítimo').status_code == 400
+    assert client.get('/relatorios/operacionais?stage_status=inexistente').status_code == 400
+    assert client.get('/relatorios/operacionais?method=Pix').status_code == 400

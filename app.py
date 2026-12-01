@@ -737,7 +737,7 @@ def report_filters(args):
         result[key] = iso(value) if value else ''
     if result['start'] and result['end'] and result['start'] > result['end']:
         abort(400, 'Período inválido')
-    for key in ('client_id', 'project_id'):
+    for key in ('client_id', 'project_id', 'plan_id'):
         value = args.get(key, '').strip()
         if value and (not value.isascii() or not value.isdigit() or int(value) < 1 or len(value) > 18):
             abort(400, 'Filtro inválido')
@@ -746,25 +746,46 @@ def report_filters(args):
     if method and method not in PAYMENT_METHODS:
         abort(400, 'Forma de pagamento inválida')
     result['method'] = method
+    allowed = {'model': ('aluguel', 'venda'), 'charge_status': ('pendente', 'parcialmente paga', 'paga', 'atrasada', 'cancelada'), 'client_status': ('ativo', 'inativo'), 'diagnostic_status': ('não solicitado', 'pendente', 'em análise', 'concluído', 'enviado'), 'stage_status': ('não iniciada', 'em andamento', 'aguardando aprovação', 'concluída')}
+    for key, options in allowed.items():
+        value = args.get(key, '').strip()
+        if value and value not in options: abort(400, 'Filtro inválido')
+        result[key] = value
+    result['project_status'] = args.get('project_status', '').strip()
+    if len(result['project_status']) > 100: abort(400, 'Filtro inválido')
     return result
 
-def financial_report(filters):
-    where = []
-    params = []
-    for key, column in (('client_id', 'cl.id'), ('project_id', 'p.id')):
+CHARGE_STATUS = "CASE WHEN c.cancelled=1 THEN 'cancelada' WHEN coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0)>=c.amount_cents THEN 'paga' WHEN c.due<date('now','localtime') THEN 'atrasada' WHEN coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0)>0 THEN 'parcialmente paga' ELSE 'pendente' END"
+
+def project_conditions(filters):
+    where, params = [], []
+    for key, column in (('project_id', 'p.id'), ('plan_id', 'p.plan_id'), ('model', 'p.model'), ('project_status', 'p.status')):
         if filters[key]:
             where.append(column + '=?')
-            params.append(int(filters[key]))
+            params.append(filters[key])
+    return where, params
+
+def financial_report(filters):
+    if any(filters[k] for k in ('client_status', 'diagnostic_status', 'stage_status')):
+        abort(400, 'Filtro operacional não se aplica ao relatório financeiro')
+    where, params = project_conditions(filters)
+    if filters['client_id']:
+        where.append('cl.id=?')
+        params.append(filters['client_id'])
+    if filters['charge_status']:
+        where.append('(' + CHARGE_STATUS + ')=?')
+        params.append(filters['charge_status'])
     base = ' AND '.join(where) or '1=1'
     charges = []
     if not filters['method']:
-        charge_where = [base, 'c.cancelled=0']
+        charge_where = [base]
+        if filters['charge_status'] != 'cancelada': charge_where.append('c.cancelled=0')
         charge_args = list(params)
         for key, op in (('start', '>='), ('end', '<=')):
             if filters[key]:
                 charge_where.append('c.due' + op + '?')
                 charge_args.append(filters[key])
-        charges = db().execute('SELECT c.id,c.kind,c.due,c.amount_cents,cl.name client,p.name project,coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) paid FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(charge_where) + ' ORDER BY c.due,c.id', charge_args).fetchall()
+        charges = db().execute('SELECT c.id,c.kind,c.due,c.amount_cents,c.cancelled,' + CHARGE_STATUS + ' charge_status,cl.name client,p.name project,coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) paid FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(charge_where) + ' ORDER BY c.due,c.id', charge_args).fetchall()
     payment_where = [base]
     payment_args = list(params)
     for key, op in (('start', '>='), ('end', '<=')):
@@ -776,15 +797,18 @@ def financial_report(filters):
         payment_args.append(filters['method'])
     payments = db().execute('SELECT pay.paid_on,pay.method,pay.principal_cents,pay.interest_cents,cl.name client,p.name project,c.kind FROM payments pay JOIN charges c ON c.id=pay.charge_id JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(payment_where) + ' ORDER BY pay.paid_on,pay.id', payment_args).fetchall()
     return {'charges': charges, 'payments': payments,
-            'forecast': sum(c['amount_cents'] for c in charges) if not filters['method'] else None,
-            'pending': sum(max(0, c['amount_cents']-c['paid']) for c in charges) if not filters['method'] else None,
+            'forecast': sum(c['amount_cents'] for c in charges if not c['cancelled']) if not filters['method'] else None,
+            'pending': sum(max(0, c['amount_cents']-c['paid']) for c in charges if not c['cancelled']) if not filters['method'] else None,
             'received': sum(p['principal_cents']+p['interest_cents'] for p in payments)}
 
 @app.get('/relatorios')
 def reports():
     filters = report_filters(request.args)
     data = financial_report(filters)
-    return render_template('reports.html', filters=filters, data=data, clients=db().execute('SELECT id,name FROM clients ORDER BY name').fetchall(), projects=db().execute('SELECT id,name FROM projects ORDER BY name').fetchall(), methods=PAYMENT_METHODS)
+    return render_template('reports.html', filters=filters, data=data, **report_options())
+
+def report_options():
+    return {'clients': db().execute('SELECT id,name FROM clients ORDER BY name').fetchall(), 'projects': db().execute('SELECT id,name FROM projects ORDER BY name').fetchall(), 'plans': db().execute('SELECT id,name,deleted FROM plans ORDER BY name').fetchall(), 'project_statuses': [r[0] for r in db().execute('SELECT DISTINCT status FROM projects ORDER BY status')], 'methods': PAYMENT_METHODS}
 
 @app.get('/relatorios.csv')
 def reports_csv():
@@ -795,13 +819,14 @@ def reports_csv():
     def write(values): writer.writerow([csv_safe(value) for value in values])
     write(['Relatório financeiro', 'Centavos', 'Período de vencimento para cobranças; de pagamento para recebimentos'])
     write(['Início', filters['start'], 'Fim', filters['end'], 'Cliente ID', filters['client_id'], 'Projeto ID', filters['project_id'], 'Forma', filters['method']])
+    write(['Plano ID', filters['plan_id'], 'Modelo', filters['model'], 'Situação do projeto', filters['project_status'], 'Situação da cobrança atual', filters['charge_status']])
     write(['Pendente é o saldo atual das cobranças selecionadas; valores de cobrança são indisponíveis ao filtrar por forma.'])
     write(['Previsto', data['forecast'] if data['forecast'] is not None else 'não aplicável'])
     write(['Recebido', data['received']])
     write(['Pendente', data['pending'] if data['pending'] is not None else 'não aplicável'])
-    write(['Cobranças: cliente', 'projeto', 'tipo', 'vencimento', 'previsto_centavos', 'principal_pago_total_centavos', 'pendente_centavos'])
+    write(['Cobranças: cliente', 'projeto', 'tipo', 'vencimento', 'previsto_centavos', 'principal_pago_total_centavos', 'pendente_centavos', 'situação atual'])
     for c in data['charges']:
-        write([c['client'], c['project'], c['kind'], c['due'], c['amount_cents'], c['paid'], max(0, c['amount_cents']-c['paid'])])
+        write([c['client'], c['project'], c['kind'], c['due'], c['amount_cents'], c['paid'], 0 if c['cancelled'] else max(0, c['amount_cents']-c['paid']), c['charge_status']])
     write(['Recebimentos: cliente', 'projeto', 'tipo', 'data', 'forma', 'principal_centavos', 'juros_centavos'])
     for p in data['payments']:
         write([p['client'], p['project'], p['kind'], p['paid_on'], p['method'], p['principal_cents'], p['interest_cents']])
@@ -820,9 +845,10 @@ def reports_pdf():
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=30, rightMargin=30, topMargin=30, bottomMargin=30)
     elements = [Paragraph('Relatório financeiro', styles['Title']), text('Cobranças por vencimento; recebimentos por data de pagamento. Pendente é o saldo atual das cobranças selecionadas. Sem juros sugeridos. Valores de cobrança não se aplicam ao filtro por forma. Recebimentos incluem pagamentos de cobranças canceladas.'), text('Filtros: início ' + (filters['start'] or 'todos') + ', fim ' + (filters['end'] or 'todos') + ', cliente ID ' + (filters['client_id'] or 'todos') + ', projeto ID ' + (filters['project_id'] or 'todos') + ', forma ' + (filters['method'] or 'todas')), Spacer(1, 8), text('Previsto: ' + money_text(data['forecast']) + ' | Recebido: ' + money_text(data['received']) + ' | Pendente: ' + money_text(data['pending'])), Spacer(1, 8)]
+    elements.insert(2, text('Plano ID: ' + (filters['plan_id'] or 'todos') + ' · Modelo: ' + (filters['model'] or 'todos') + ' · Situação do projeto: ' + (filters['project_status'] or 'todas') + ' · Situação atual da cobrança: ' + (filters['charge_status'] or 'todas')))
     elements.append(Paragraph('Cobranças', styles['Heading2']))
     for c in data['charges']:
-        elements.append(text(f"{c['client']} · {c['project']} · {c['kind']} · {c['due']} · previsto {money_text(c['amount_cents'])} · pago {money_text(c['paid'])} · pendente {money_text(max(0,c['amount_cents']-c['paid']))}"))
+        elements.append(text(f"{c['client']} · {c['project']} · {c['kind']} · {c['due']} · {c['charge_status']} · valor {money_text(c['amount_cents'])} · pago {money_text(c['paid'])} · pendente {money_text(0 if c['cancelled'] else max(0,c['amount_cents']-c['paid']))}"))
     if not data['charges']: elements.append(text('Nenhuma cobrança selecionada ou valores não aplicáveis ao filtro de forma.'))
     elements.append(Paragraph('Recebimentos', styles['Heading2']))
     for p in data['payments']:
@@ -831,6 +857,90 @@ def reports_pdf():
     doc.build(elements)
     buf.seek(0)
     return send_file(buf, mimetype='application/pdf', as_attachment=True, download_name='relatorio-financeiro.pdf')
+
+def operational_report(filters):
+    if filters['method'] or filters['charge_status']:
+        abort(400, 'Filtro financeiro não se aplica ao relatório operacional')
+    project_where, project_args = project_conditions(filters)
+    client_where, client_args = [], []
+    if filters['client_id']:
+        client_where.append('cl.id=?')
+        client_args.append(filters['client_id'])
+    if project_where:
+        client_where.append('EXISTS (SELECT 1 FROM projects p WHERE p.client_id=cl.id AND ' + ' AND '.join(project_where) + ')')
+        client_args.extend(project_args)
+    if filters['client_status']:
+        client_where.append('cl.active=?')
+        client_args.append(1 if filters['client_status'] == 'ativo' else 0)
+    def period(where, args, column):
+        for key, op in (('start', '>='), ('end', '<=')):
+            if filters[key]:
+                where.append(column + op + '?')
+                args.append(filters[key])
+    cw, ca = list(client_where), list(client_args)
+    period(cw, ca, 'substr(cl.created_at,1,10)')
+    clients = db().execute('SELECT cl.id,cl.name,cl.company,cl.active,cl.created_at FROM clients cl WHERE ' + (' AND '.join(cw) or '1=1') + ' ORDER BY cl.name,cl.id', ca).fetchall()
+    dw, da = list(client_where), list(client_args)
+    if filters['diagnostic_status']:
+        dw.append('d.status=?')
+        da.append(filters['diagnostic_status'])
+    period(dw, da, 'd.requested')
+    diagnostics = db().execute('SELECT d.id,d.status,d.realized,d.requested,d.completed,d.sent,cl.name client FROM diagnostics d JOIN clients cl ON cl.id=d.client_id WHERE ' + (' AND '.join(dw) or '1=1') + ' ORDER BY d.id', da).fetchall()
+    sw, sa = list(client_where), list(client_args)
+    if project_where:
+        sw.extend(project_where)
+        sa.extend(project_args)
+    if filters['stage_status']:
+        sw.append('s.status=?')
+        sa.append(filters['stage_status'])
+    period(sw, sa, 's.started')
+    stages = db().execute('SELECT p.id project_id,p.name project,p.model,p.status project_status,cl.name client,s.name stage,s.status stage_status,s.started,s.completed FROM stages s JOIN projects p ON p.id=s.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + (' AND '.join(sw) or '1=1') + ' ORDER BY p.id,s.id', sa).fetchall()
+    grouped = {}
+    for s in stages:
+        grouped.setdefault((s['stage'], s['stage_status']), set()).add(s['project_id'])
+    return {'clients': clients, 'diagnostics': diagnostics, 'stages': stages, 'stage_counts': [(stage, status, len(ids)) for (stage, status), ids in sorted(grouped.items())], 'active': sum(c['active'] == 1 for c in clients), 'inactive': sum(c['active'] == 0 for c in clients), 'realized': sum(d['realized'] == 1 for d in diagnostics), 'pending_diagnostics': sum(d['status'] in ('pendente','em análise') for d in diagnostics)}
+
+@app.get('/relatorios/operacionais')
+def operational_reports():
+    filters = report_filters(request.args)
+    return render_template('operational_reports.html', filters=filters, data=operational_report(filters), **report_options())
+
+def operational_rows(data):
+    rows = [['Clientes', 'Nome', 'Empresa', 'Situação', 'Cadastro']]
+    rows += [['Cliente', c['name'], c['company'] or '', 'ativo' if c['active'] else 'inativo', c['created_at']] for c in data['clients']]
+    rows.append(['Diagnósticos', 'Cliente', 'Situação', 'Realizado', 'Solicitação', 'Conclusão', 'Envio'])
+    rows += [['Diagnóstico', d['client'], d['status'], 'sim' if d['realized'] else 'não', d['requested'] or '', d['completed'] or '', d['sent'] or ''] for d in data['diagnostics']]
+    rows.append(['Contagem de projetos por etapa e situação', 'Etapa', 'Situação', 'Projetos distintos'])
+    rows += [['Contagem', stage, status, count] for stage, status, count in data['stage_counts']]
+    rows.append(['Etapas', 'Cliente', 'Projeto', 'Modelo', 'Situação do projeto', 'Etapa', 'Situação da etapa', 'Início', 'Conclusão'])
+    rows += [['Etapa', s['client'], s['project'], s['model'], s['project_status'], s['stage'], s['stage_status'], s['started'] or '', s['completed'] or ''] for s in data['stages']]
+    return rows
+
+@app.get('/relatorios/operacionais.csv')
+def operational_csv():
+    filters = report_filters(request.args)
+    data = operational_report(filters)
+    out = io.StringIO(newline='')
+    writer = csv.writer(out)
+    rows = [['Relatório operacional', 'Datas: cadastro do cliente, solicitação do diagnóstico e início da etapa; registros sem data são excluídos ao filtrar período.'], ['Filtros de projeto, plano, modelo e situação selecionam clientes e diagnósticos pelo cliente vinculado; diagnóstico não está vinculado ao projeto. Situação de cliente afeta todos; situação de diagnóstico ou etapa só afeta o respectivo grupo.'], ['Filtros'] + [f'{key}: {value or "todos"}' for key, value in filters.items()], ['Clientes ativos', data['active'], 'inativos', data['inactive'], 'Diagnósticos realizados', data['realized'], 'pendentes/em análise', data['pending_diagnostics'], 'Etapas', len(data['stages'])]] + operational_rows(data)
+    for values in rows: writer.writerow([csv_safe(value) for value in values])
+    return send_file(io.BytesIO(out.getvalue().encode('utf-8-sig')), mimetype='text/csv', as_attachment=True, download_name='relatorio-operacional.csv')
+
+@app.get('/relatorios/operacionais.pdf')
+def operational_pdf():
+    filters = report_filters(request.args)
+    data = operational_report(filters)
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=30, rightMargin=30, topMargin=30, bottomMargin=30)
+    styles = getSampleStyleSheet()
+    def text(value):
+        cleaned = ''.join(ch for ch in str(value) if ch in '\n\t' or ord(ch) >= 32)
+        return Paragraph(escape(cleaned).replace('\n', '<br/>'), styles['BodyText'])
+    elements = [Paragraph('Relatório operacional', styles['Title']), text('Período: cadastro do cliente, solicitação do diagnóstico e início da etapa. Registros sem data são excluídos quando há período.'), text('Filtros de projeto, plano, modelo e situação selecionam clientes e diagnósticos pelo cliente vinculado; diagnóstico não está vinculado ao projeto. Situação de cliente afeta todos; situação de diagnóstico ou etapa só afeta o respectivo grupo.'), text('Filtros: ' + ' · '.join(f'{key}: {value or "todos"}' for key, value in filters.items())), text(f"Clientes ativos: {data['active']} · inativos: {data['inactive']} · diagnósticos realizados: {data['realized']} · pendentes/em análise: {data['pending_diagnostics']} · etapas: {len(data['stages'])}"), Spacer(1, 8)]
+    elements.extend(text(' · '.join(str(v) for v in values)) for values in operational_rows(data))
+    doc.build(elements)
+    buf.seek(0)
+    return send_file(buf, mimetype='application/pdf', as_attachment=True, download_name='relatorio-operacional.pdf')
 
 @app.get('/exportar.csv')
 def export_csv():
