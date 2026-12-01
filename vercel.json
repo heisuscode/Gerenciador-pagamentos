@@ -1,5 +1,16 @@
 {
   "version": 2,
+  "functions": {
+    "api/index.js": {
+      "includeFiles": [
+        "templates/**",
+        "static/**",
+        "migrations/**",
+        "schema.sql"
+      ],
+      "maxDuration": 30
+    }
+  },
   "rewrites": [
     { "source": "/(.*)", "destination": "/api/index.js" }
   ]
