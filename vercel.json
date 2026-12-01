@@ -2,12 +2,7 @@
   "version": 2,
   "functions": {
     "api/index.js": {
-      "includeFiles": [
-        "templates/**",
-        "static/**",
-        "migrations/**",
-        "schema.sql"
-      ],
+      "includeFiles": "{templates/**,static/**,migrations/**,schema.sql}",
       "maxDuration": 30
     }
   },
