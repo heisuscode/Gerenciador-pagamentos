@@ -142,9 +142,13 @@ summary span{float:right;font-weight:500}
 details.help{background:var(--surface-2);font-size:14px}
 details.help summary{color:var(--muted);font-weight:500}
 .stages{display:grid;gap:10px}
-.stages details form{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));align-items:end}
-.stages details form label:has(textarea){grid-column:1/-1}
-.stages details form button{grid-column:1/-1;justify-self:start}
+.stage-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.stage-name{font-weight:600;flex:1 1 180px}
+.stage-actions{display:flex;gap:6px;margin:0}
+.stage-actions .seg{padding:5px 14px;border-radius:999px;font-size:13px;background:transparent;border:1px solid var(--line);color:var(--muted);cursor:pointer}
+.stage-actions .seg:hover{border-color:#4d6f9e;color:inherit}
+.stage-actions .seg.active{background:var(--ok-bg);border-color:#1a4733;color:var(--ok);font-weight:600}
+.stage-history{font-size:13px;color:var(--muted)}
 
 /* Gráfico simples */
 .bars{display:grid;gap:10px}

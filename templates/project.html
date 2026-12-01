@@ -36,22 +36,7 @@
 
 <section data-tab="Etapas" id="etapas" data-count="{{ completedStages }}/{{ stages|length }}">
   <section class="panel"><h2>Etapas</h2>
-  <div class="stages">{% for s in stages %}<details><summary>{{ s.name }} <span class="badge {% if s.status == 'concluída' %}ok{% elif s.status == 'aguardando aprovação' %}warn{% endif %}">{{ s.status }}</span></summary>
-    <form method="post" action="/etapas/{{ s.id }}"><input type="hidden" name="csrf" value="{{ csrf() }}">
-      <label>Situação<select name="status">{% for status in ['não iniciada','em andamento','aguardando aprovação','concluída'] %}<option {% if s.status==status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
-      <label>Início<input type="date" name="started" value="{{ s.started or '' }}"></label>
-      <label>Conclusão<input type="date" name="completed" value="{{ s.completed or '' }}"></label>
-      <label>Aprovação do cliente<select name="approval_state">{% for state in ['não informado','não aplicável','pendente','aprovado','rejeitado'] %}<option value="{{ state }}" {% if s.approval_state == state %}selected{% endif %}>{{ state }}</option>{% endfor %}</select></label>
-      <label>Data da aprovação ou rejeição<input type="date" name="approval_date" value="{{ s.approval_date or '' }}"></label>
-      <label>Responsável pela decisão<input name="approval_by" value="{{ s.approval_by or '' }}"></label>
-      <label>Detalhes da aprovação (inclui anotações anteriores)<input name="approval" value="{{ s.approval or '' }}"></label>
-      <label>Motivo da alteração<input name="reason" required></label>
-      <label>Checklist<textarea name="checklist">{{ s.checklist or '' }}</textarea></label>
-      <label>Observações<textarea name="notes">{{ s.notes or '' }}</textarea></label>
-      <button>Salvar etapa</button>
-    </form>
-    <p><a href="{{ url_for('stage_history', stage_id=s.id) }}">Histórico da etapa</a></p>
-  </details>{% endfor %}</div>
+  <div class="stages">{% for s in stages %}{% set stageLabel = 'Feito' if s.status == 'concluída' else ('Fazendo' if s.status in ['em andamento','aguardando aprovação'] else 'Pendente') %}<div class="stage-row"><span class="stage-name">{{ s.name }}</span><form method="post" action="/etapas/{{ s.id }}/situacao" class="stage-actions"><input type="hidden" name="csrf" value="{{ csrf() }}"><button name="valor" value="pendente" class="seg{% if stageLabel == 'Pendente' %} active{% endif %}">Pendente</button><button name="valor" value="fazendo" class="seg{% if stageLabel == 'Fazendo' %} active{% endif %}">Fazendo</button><button name="valor" value="feito" class="seg{% if stageLabel == 'Feito' %} active{% endif %}">Feito</button></form><a class="stage-history" href="{{ url_for('stage_history', stage_id=s.id) }}">Histórico</a></div>{% endfor %}</div>
   </section>
 </section>
 

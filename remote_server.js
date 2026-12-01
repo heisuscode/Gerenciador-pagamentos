@@ -10,7 +10,7 @@ import {reportFilters,csvEncode,financialRows,operationalCsvRows} from './report
 import {financialPdf,operationalPdf} from './report_pdf.js';
 import {remoteDashboardView,remoteDashboardData} from './remote_dashboard.js';
 import {getRemoteCharge,recordRemotePayment,voidRemotePayment,cancelRemoteCharge,remoteChargeWhatsapp} from './remote_charges.js';
-import {deliverRemoteProject,addRemoteCost,editRemoteCost,deleteRemoteCost,updateRemoteStage,remoteStageHistory} from './remote_project_actions.js';
+import {deliverRemoteProject,addRemoteCost,editRemoteCost,deleteRemoteCost,updateRemoteStage,remoteStageHistory,setRemoteStageStatus} from './remote_project_actions.js';
 import {listRemoteProjects,createRemoteProject,remoteProjectDetails} from './remote_projects.js';
 import express from 'express';import cookieSession from 'cookie-session';import nunjucks from 'nunjucks';import {randomBytes,timingSafeEqual} from 'node:crypto';import {existsSync} from 'node:fs';import {fileURLToPath} from 'node:url';import {join} from 'node:path';import {authenticateRemote} from './remote_auth.js';import {createRemoteClient,editRemoteClient,listRemoteClients,getRemoteClientDetails} from './remote_clients.js';import {prepareWhatsapp} from './clients.js';
 import {listRemotePlans,getRemotePlan,createRemotePlan,editRemotePlan,deleteRemotePlan} from './remote_plans.js';
@@ -42,6 +42,7 @@ export function createRemoteApp({db,secret,secure=false,signedStorageAllowed=fal
  app.post('/projetos/:id/custos',async(req,res,next)=>{try{const id=idFor(req);await addRemoteCost(db,id,req.body,req.user.id);res.redirect(`/projetos/${id}#custos`);}catch(e){next(e);}});
  app.post('/custos/:id/editar',async(req,res,next)=>{try{const result=await editRemoteCost(db,idFor(req),req.body,req.user.id);res.redirect(`/projetos/${result.project_id}#custos`);}catch(e){next(e);}});
  app.post('/custos/:id/excluir',async(req,res,next)=>{try{const id=await deleteRemoteCost(db,idFor(req),req.body,req.user.id);res.redirect(`/projetos/${id}#custos`);}catch(e){next(e);}});
+ app.post('/etapas/:id/situacao',async(req,res,next)=>{try{const id=await setRemoteStageStatus(db,idFor(req),req.body.valor,req.user.id,localToday());res.redirect(`/projetos/${id}#etapas`);}catch(e){next(e);}});
  app.post('/etapas/:id',async(req,res,next)=>{try{const d=new Date(),today=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`,id=await updateRemoteStage(db,idFor(req),req.body,req.user.id,today);res.redirect(`/projetos/${id}`);}catch(e){next(e);}});
  app.get('/etapas/:id/historico',async(req,res,next)=>{try{await renderPage(req,res,'stage_history.html',await remoteStageHistory(db,idFor(req)));}catch(e){next(e);}});
  function localToday(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
