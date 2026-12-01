@@ -12,8 +12,7 @@ def client(tmp_path):
         init_db()
         db().execute('INSERT INTO users(email,password_hash) VALUES (?,?)',('admin@example.test',generate_password_hash('uma senha longa de teste')))
         db().commit()
-    with app.test_client() as client:
-        yield client
+    yield app.test_client()
 
 def token(client):
     with client.session_transaction() as session:
@@ -166,7 +165,7 @@ def test_upgrade_existing_database(tmp_path):
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 2
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 3
 
 def test_plan_snapshot_individual_values_and_contract_versions(client):
     client.get('/login')
@@ -210,3 +209,48 @@ def test_attach_plan_to_existing_project(client):
     with app.app_context():
         p = db().execute('SELECT * FROM projects').fetchone()
         assert p['plan_name'] == 'Negócio' and p['total_cents'] == 70000
+
+def test_user_administration_and_session_revocation(client):
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/usuarios')
+    assert client.post('/usuarios', data={'email': 'membro@example.test'}).status_code == 403
+    assert post(client, '/usuarios', email='membro@example.test', password='senha longa de membro', password_confirm='senha longa de membro', role='membro').status_code == 302
+    assert post(client, '/usuarios/1/situacao', active='0', reason='Teste', confirm='sim').status_code == 409
+    assert post(client, '/usuarios', email='outro@example.test', password='senha longa de outro', password_confirm='senha longa de outro', role='admin').status_code == 302
+    member = app.test_client()
+    member.get('/login')
+    post(member, '/login', email='membro@example.test', password='senha longa de membro')
+    old_cookie = member.get_cookie('session').value
+    assert member.get('/').status_code == 200
+    assert member.get('/usuarios').status_code == 403
+    assert post(member, '/usuarios/1/situacao', active='0', reason='Teste', confirm='sim').status_code == 403
+    assert post(client, '/usuarios/2/situacao', active='0', reason='Teste').status_code == 400
+    assert post(client, '/usuarios/2/situacao', active='0', reason='Teste', confirm='sim').status_code == 302
+    assert member.get('/').status_code == 302
+    assert post(client, '/usuarios/2/situacao', active='1', reason='Retorno', confirm='sim').status_code == 302
+    member.set_cookie('session', old_cookie)
+    assert member.get('/').status_code == 302
+    assert post(client, '/usuarios/1/situacao', active='0', reason='Troca', confirm='sim').status_code == 302
+    assert client.get('/').status_code == 302
+    with app.app_context():
+        logs = ' '.join(r[0] or '' for r in db().execute('SELECT details FROM audit'))
+        assert 'senha longa' not in logs
+        assert db().execute("SELECT count(*) FROM users WHERE role='admin' AND active=1").fetchone()[0] == 1
+
+def test_login_limits_survive_sessions_and_expire(client, monkeypatch):
+    import app as module
+    clock = [1000000]
+    monkeypatch.setattr(module.time, 'time', lambda: clock[0])
+    client.get('/login')
+    for _ in range(5):
+        assert post(client, '/login', email='admin@example.test', password='errada').status_code == 200
+    assert post(client, '/login', email='admin@example.test', password='uma senha longa de teste').status_code == 429
+    with app.test_client() as another:
+        another.get('/login')
+        assert post(another, '/login', email='desconhecido@example.test', password='qualquer').status_code == 429
+    clock[0] += 901
+    assert post(client, '/login', email='admin@example.test', password='uma senha longa de teste').status_code == 302
+    with app.app_context():
+        values = ' '.join(str(tuple(r)) for r in db().execute('SELECT * FROM login_limits'))
+        assert 'admin@example.test' not in values and 'errada' not in values

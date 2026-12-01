@@ -17,7 +17,13 @@ python app.py
 
 Gere um segredo único e aleatório fora do código (por exemplo `python -c "import secrets; print(secrets.token_urlsafe(48))"`), mantenha-o privado e configure-o sempre que iniciar. Crie o primeiro administrador interativamente; não há cadastro público nem credencial padrão. O servidor escuta somente em `127.0.0.1:5050`. O banco fica em `instance/gestao.sqlite3` ou em `HEISUS_DB`. Não exponha o servidor de desenvolvimento à rede. Para produção são necessários servidor apropriado, HTTPS, armazenamento e gestão de segredos, controle de acesso, backups testados e avaliação de segurança. HTTPS exige `HEISUS_HTTPS=1` para cookies seguros.
 
-Testes: `python -m pytest -q` (banco temporário). Nunca coloque banco, segredos ou PDFs privados em repositório público. A migração inicial é `schema.sql`; alterações futuras de esquema precisam de migrações versionadas.
+Testes: `python -m pytest -q` (banco temporário). Nunca coloque banco, segredos ou PDFs privados em repositório público. A migração inicial é `schema.sql`; as migrações versionadas em `migrations/` são aplicadas ao iniciar. Faça backup antes de atualizar.
+
+## Usuários e acesso
+
+Depois de entrar como administrador, use **Usuários** para criar contas de membro ou administrador com senha inicial de pelo menos 12 caracteres. Combine a senha por um canal seguro fora do sistema. Somente administradores gerenciam contas; membros acessam os dados operacionais. A desativação revoga sessões e o último administrador ativo é protegido. Não há cadastro público. Cinco falhas em até 15 minutos bloqueiam por 15 minutos a conta e a origem; no servidor local, várias pessoas podem compartilhar a mesma origem e ser bloqueadas juntas. Os limites persistem no banco. A auditoria registra eventos e identificadores, sem senhas. Desativação ou reativação não restaura sessões anteriores.
+
+Recuperação por e-mail não foi implementada: exige serviço de envio configurado e fluxo de recuperação seguro; nenhum envio é simulado. Se a senha do único administrador for perdida, ainda não existe procedimento de recuperação implementado. Não implante o aplicativo na internet.
 
 ## Implementado
 
@@ -25,7 +31,7 @@ Autenticação local com senha em hash, sessão, proteção CSRF e rotas protegi
 
 ## Limitações e trabalho pendente
 
-- Não há recuperação de senha por e-mail, gestão de outros usuários, limitação de tentativas, segundo fator ou auditoria de segurança completa. Não implantar na internet.
+- Não há recuperação de senha por e-mail, troca de senha no aplicativo, segundo fator ou auditoria de segurança completa. Não implantar na internet.
 - Clientes podem ser editados e arquivados. Projetos permitem corrigir dados descritivos, previsão e links; diagnósticos permitem corrigir seus campos. As correções exigem motivo e são registradas; projeto e diagnóstico mostram histórico com valores anteriores e novos. Não há correção de valores, modelo, cliente, entrega ou pagamentos; o histórico não substitui uma trilha de auditoria completa. Status dos projetos não é atualizado automaticamente por pagamentos ou etapas.
 - O primeiro vencimento padrão é um mês após a entrega, mas a interface não o pré-visualiza; pode ser informado manualmente. Gera apenas 12 cobranças, sem renovação automática ou correção futura. O dia original é o do primeiro vencimento informado. O cancelamento é manual: não altera nem cancela as cobranças existentes, inclusive futuras, que continuam aparecendo como abertas e exigem tratamento financeiro posterior. Não há execução automática no agendamento.
 - Juros sugeridos usam 5% fixos ao dia até a data atual. O cálculo acompanha principal parcial e desconta juros registrados como recebidos; não usar como valor definitivo sem conferência. A taxa de 5% ao dia e demais cláusulas precisam de revisão jurídica antes de qualquer cobrança ou contrato.

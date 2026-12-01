@@ -1,0 +1,4 @@
+ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin' CHECK(role IN ('admin','membro'));
+ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1));
+ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE login_limits(bucket TEXT PRIMARY KEY, failures INTEGER NOT NULL, expires_at INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0);

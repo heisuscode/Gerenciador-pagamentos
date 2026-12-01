@@ -1,9 +1,12 @@
 import csv
 import io
+import hashlib
+import hmac
 import json
 import os
 import secrets
 import sqlite3
+import time
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import wraps
@@ -19,6 +22,7 @@ from finance import entry, installment_day, interest, money
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__)
 app.config.update(SECRET_KEY=os.environ.get('HEISUS_SECRET'), DATABASE=os.environ.get('HEISUS_DB', str(ROOT / 'instance' / 'gestao.sqlite3')), SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=os.environ.get('HEISUS_HTTPS') == '1', MAX_CONTENT_LENGTH=2 * 1024 * 1024)
+DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
 def db():
     if 'db' not in g:
@@ -29,8 +33,9 @@ def db():
 
 @app.teardown_appcontext
 def close_db(_error):
-    if 'db' in g:
-        g.db.close()
+    connection = g.pop('db', None)
+    if connection is not None:
+        connection.close()
 
 def init_db():
     Path(app.config['DATABASE']).parent.mkdir(parents=True, exist_ok=True)
@@ -42,6 +47,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('002_project_plan_snapshot',)).fetchone():
         migration = (ROOT / 'migrations' / '002_project_plan_snapshot.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('002_project_plan_snapshot');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('003_auth_security',)).fetchone():
+        migration = (ROOT / 'migrations' / '003_auth_security.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('003_auth_security');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -57,7 +65,13 @@ def security():
     if request.method == 'POST':
         if not secrets.compare_digest(session.get('csrf', ''), request.form.get('csrf', '')) or not session.get('csrf'):
             abort(403)
-    if request.endpoint not in ('login', 'static') and not session.get('user_id'):
+    g.user = None
+    if session.get('user_id'):
+        g.user = db().execute('SELECT id,email,role,active,session_version FROM users WHERE id=?', (session['user_id'],)).fetchone()
+        if not g.user or not g.user['active'] or session.get('session_version') != g.user['session_version']:
+            session.clear()
+            g.user = None
+    if request.endpoint not in ('login', 'static') and not g.user:
         return redirect(url_for('login'))
 
 @app.after_request
@@ -92,14 +106,47 @@ def row(sql, args=()):
 def audit(event, details=''):
     db().execute('INSERT INTO audit(event,details) VALUES (?,?)', (event, details))
 
+def admin_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not g.user or g.user['role'] != 'admin':
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+def login_bucket(kind, value):
+    secret = str(app.config['SECRET_KEY']).encode('utf-8')
+    digest = hmac.new(secret, (kind + ':' + value).encode('utf-8'), hashlib.sha256).hexdigest()
+    return kind + ':' + digest
+
 @app.route('/login', methods=['GET','POST'])
 def login():
     if request.method == 'POST':
-        user = db().execute('SELECT * FROM users WHERE email=?', (request.form.get('email','').strip().lower(),)).fetchone()
-        if user and check_password_hash(user['password_hash'], request.form.get('password','')):
+        email = request.form.get('email', '').strip().lower()[:254]
+        password = request.form.get('password', '')
+        now = int(time.time())
+        buckets = (login_bucket('conta', email), login_bucket('origem', request.remote_addr or 'desconhecida'))
+        db().execute('BEGIN IMMEDIATE')
+        db().execute('DELETE FROM login_limits WHERE expires_at<=? AND locked_until<=?', (now, now))
+        limited = db().execute('SELECT 1 FROM login_limits WHERE bucket IN (?,?) AND locked_until>?', (*buckets, now)).fetchone()
+        if limited:
+            db().commit()
+            flash('Muitas tentativas. Aguarde 15 minutos e tente novamente.')
+            return render_template('login.html'), 429
+        user = db().execute('SELECT * FROM users WHERE email=?', (email,)).fetchone()
+        valid = check_password_hash(user['password_hash'] if user else DUMMY_PASSWORD_HASH, password[:1024]) and len(password) <= 1024
+        if user and user['active'] and valid:
+            db().executemany('DELETE FROM login_limits WHERE bucket=?', [(bucket,) for bucket in buckets])
+            audit('login realizado', json.dumps({'usuario_id': user['id']}))
+            db().commit()
             session.clear()
             session['user_id'] = user['id']
+            session['session_version'] = user['session_version']
             return redirect(url_for('dashboard'))
+        for bucket in buckets:
+            db().execute('INSERT INTO login_limits(bucket,failures,expires_at,locked_until) VALUES (?,1,?,0) ON CONFLICT(bucket) DO UPDATE SET failures=failures+1,locked_until=CASE WHEN failures+1>=5 THEN ? ELSE locked_until END', (bucket, now+900, now+900))
+        audit('login recusado', '{}')
+        db().commit()
         flash('E-mail ou senha inválidos.')
     return render_template('login.html')
 
@@ -107,6 +154,43 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for('login'))
+
+@app.route('/usuarios', methods=['GET', 'POST'])
+@admin_required
+def users():
+    if request.method == 'POST':
+        email = request.form.get('email', '').strip().lower()
+        password = request.form.get('password', '')
+        role = request.form.get('role', '')
+        if len(email) > 254 or email.count('@') != 1 or any(ch.isspace() for ch in email) or not all(email.split('@')) or role not in ('admin', 'membro') or len(password) < 12 or len(password) > 1024 or password != request.form.get('password_confirm', ''):
+            abort(400, 'Dados inválidos')
+        try:
+            cur = db().execute('INSERT INTO users(email,password_hash,role) VALUES (?,?,?)', (email, generate_password_hash(password), role))
+            audit('usuário criado', json.dumps({'usuario_id': cur.lastrowid, 'administrador_id': g.user['id'], 'perfil': role}, ensure_ascii=False))
+            db().commit()
+        except sqlite3.IntegrityError:
+            db().rollback()
+            abort(409, 'Usuário já cadastrado')
+        return redirect(url_for('users'))
+    return render_template('users.html', users=db().execute('SELECT id,email,role,active FROM users ORDER BY email').fetchall())
+
+@app.post('/usuarios/<int:user_id>/situacao')
+@admin_required
+def user_status(user_id):
+    state = request.form.get('active')
+    reason = request.form.get('reason', '').strip()
+    if state not in ('0', '1') or not reason or request.form.get('confirm') != 'sim':
+        abort(400, 'Confirmação e motivo obrigatórios')
+    db().execute('BEGIN IMMEDIATE')
+    item = row('SELECT id,email,role,active FROM users WHERE id=?', (user_id,))
+    if int(state) == item['active']:
+        abort(409, 'Situação já definida')
+    if state == '0' and item['role'] == 'admin' and db().execute("SELECT count(*) FROM users WHERE role='admin' AND active=1").fetchone()[0] <= 1:
+        abort(409, 'O último administrador ativo não pode ser desativado')
+    db().execute('UPDATE users SET active=?,session_version=session_version+1 WHERE id=?', (int(state), user_id))
+    audit('usuário alterado', json.dumps({'usuario_id': user_id, 'administrador_id': g.user['id'], 'ativo': int(state)}, ensure_ascii=False))
+    db().commit()
+    return redirect(url_for('users'))
 
 @app.get('/')
 def dashboard():
