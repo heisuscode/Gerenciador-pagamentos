@@ -8,7 +8,7 @@ const here=fileURLToPath(new URL('.',import.meta.url));
 
 export function resolveDbConfig(env=process.env){
   const rawUrl=env.TURSO_DATABASE_URL||env.LIBSQL_URL||env.DATABASE_URL||'';
-  const authToken=env.TURSO_AUTH_TOKEN||env.LIBSQL_AUTH_TOKEN||'';
+  const authToken=env.TURSO_AUTH_TOKEN||env.TURSO_DATABASE_TURSO_AUTH_TOKEN||env.LIBSQL_AUTH_TOKEN||'';
   if(rawUrl){
     return {url:rawUrl,authToken:authToken||undefined,isLocal:rawUrl.startsWith('file:')};
   }
