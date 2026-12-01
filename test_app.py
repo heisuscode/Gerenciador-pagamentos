@@ -173,7 +173,7 @@ def test_upgrade_existing_database(tmp_path):
         assert db().execute('SELECT whatsapp,address,instagram,website,business_area FROM clients').fetchone()[:] == (None, None, None, None, None)
         assert db().execute('SELECT status,responsible,whatsapp,analyzed_url FROM diagnostics').fetchone()[:] == ('pendente', None, None, None)
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 12
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 13
         old_payment = db().execute('SELECT interest_cents,interest_rate_pct,interest_calculated_on FROM payments').fetchone()
         assert old_payment[:] == (100, None, None)
         assert db().execute('SELECT imported,import_key FROM projects').fetchone()[:] == (0, None)
@@ -941,22 +941,73 @@ def test_admin_rbac_and_secret_length(client):
         app.config.update(previous)
 
 
-def test_demo_preview_mode(tmp_path):
-    previous = dict(app.config)
-    try:
-        app.config.update(TESTING=True, DEMO_PREVIEW=False, DATABASE=str(tmp_path / 'normal.sqlite3'), SECRET_KEY='s' * 40)
-        with app.app_context():
-            init_db()
-        c = app.test_client()
-        c.get('/login')
-        assert post(c, '/demo-entrar').status_code == 404
-        app.config.update(TESTING=True, DEMO_PREVIEW=True, DATABASE=str(tmp_path / 'demo.sqlite3'), SECRET_KEY='s' * 40)
-        demo = app.test_client()
-        login_html = demo.get('/login').get_data(as_text=True)
-        assert 'PRÉVIA VISUAL DEMONSTRATIVA' in login_html and '/demo-entrar' in login_html
-        assert post(demo, '/demo-entrar').status_code == 302
-        dash = demo.get('/').get_data(as_text=True)
-        assert 'PRÉVIA VISUAL DEMONSTRATIVA' in dash
-        assert 'Site Institucional Aurora (Exemplo)' in demo.get('/projetos').get_data(as_text=True)
-    finally:
-        app.config.update(previous)
+def test_no_demo_mode(client):
+    login_html = client.get('/login').get_data(as_text=True)
+    assert 'PRÉVIA' not in login_html and '/demo-entrar' not in login_html
+    post(client,'/login',email='admin@example.test',password='uma senha longa de teste')
+    assert 'PRÉVIA' not in client.get('/').get_data(as_text=True)
+    assert post(client, '/demo-entrar').status_code == 404
+
+
+def test_costs_and_profit_calculations():
+    from finance import monthly_cents, costs_between, project_summary
+    build = {'kind': 'criação', 'amount_cents': 30000, 'period': 'único', 'start_on': '2025-01-10', 'end_on': None}
+    host = {'kind': 'manutenção', 'amount_cents': 5000, 'period': 'mensal', 'start_on': '2025-01-15', 'end_on': None}
+    domain = {'kind': 'manutenção', 'amount_cents': 4000, 'period': 'anual', 'start_on': '2025-01-01', 'end_on': '2025-02-28'}
+    assert monthly_cents(build) == 0 and monthly_cents(host) == 5000 and monthly_cents(domain) == 333
+    # jan: 30000 + 5000 + 333; fev: 5000 + 333; mar: 5000 (domínio encerrado)
+    assert costs_between([build, host, domain], date(2025, 1, 1), date(2025, 3, 31)) == 30000 + 15000 + 666
+    assert costs_between([build], date(2025, 2, 1), date(2025, 2, 28)) == 0
+    # recebe 20000 em jan e 15000/mês a partir de fev; custos: 35000 jan, 5000/mês depois
+    pays = [(date(2025, 1, 20), 20000), (date(2025, 2, 5), 15000), (date(2025, 3, 5), 15000), (date(2025, 4, 5), 15000)]
+    s = project_summary([build, host], pays, 15000, date(2025, 3, 20))
+    assert s['creation'] == 30000 and s['monthly_cost'] == 5000 and s['maintenance_to_date'] == 15000
+    assert s['received'] == 50000 and s['spent'] == 45000 and s['profit'] == 5000  # pagamento de abril ainda não conta
+    assert s['monthly_profit'] == 10000 and s['margin'] == 10.0
+    assert s['payback'] == date(2025, 3, 1) and not s['payback_projected']
+    # ainda sem retorno: projeta pelo lucro mensal
+    s = project_summary([build, host], [(date(2025, 1, 20), 20000)], 15000, date(2025, 1, 31))
+    assert s['profit'] == -15000 and s['payback'] == date(2025, 3, 1) and s['payback_projected']
+    # sem lucro mensal não há previsão; sem custos não há payback
+    assert project_summary([build], [], 0, date(2025, 1, 31))['payback'] is None
+    assert project_summary([], [(date(2025, 1, 2), 100)], 0, date(2025, 1, 31))['margin'] == 100.0
+
+
+def login_admin(client):
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+
+def test_project_costs_routes_and_dashboard(client):
+    login_admin(client)
+    post(client, '/clientes', name='Cliente Custos', company='Empresa')
+    post(client, '/projetos', client_id='1', name='Site Custos', model='aluguel', total='1000', entry='500', monthly='200', entry_due=date.today().isoformat())
+    today = date.today().isoformat()
+    assert post(client, '/projetos/1/custos', kind='criação', description='Template', category='Template ou tema', amount='300', start_on=today, reason='Compra').status_code == 302
+    assert post(client, '/projetos/1/custos', kind='manutenção', description='Hospedagem', amount='50', period='mensal', start_on=today, reason='Contrato').status_code == 302
+    assert post(client, '/projetos/1/custos', kind='manutenção', description='Sem motivo', amount='1', period='mensal', start_on=today, reason='').status_code == 400
+    assert post(client, '/projetos/1/custos', kind='manutenção', description='Fim antes', amount='1', period='mensal', start_on=today, end_on='2000-01-01', reason='x').status_code == 400
+    assert post(client, '/projetos/1/custos', kind='outro', description='X', amount='1', start_on=today, reason='x').status_code == 400
+    post(client, '/cobrancas/1', principal='500', paid_on=today, method='Pix')
+    page = client.get('/projetos/1').get_data(as_text=True)
+    assert 'Custos e lucro' in page and 'R$ 300,00' in page and 'R$ 150,00' in page  # lucro = 500 - 300 - 50
+    assert post(client, '/custos/2/editar', kind='manutenção', description='Hospedagem', amount='60', period='anual', start_on=today, reason='Mudou para anual').status_code == 302
+    assert post(client, '/custos/1/excluir', reason='Lançado errado').status_code == 400  # sem confirmação
+    assert post(client, '/custos/1/excluir', reason='Lançado errado', confirm='sim').status_code == 302
+    with app.app_context():
+        assert db().execute('SELECT period, amount_cents FROM project_costs WHERE id=2').fetchone()[:] == ('anual', 6000)
+        assert db().execute('SELECT deleted FROM project_costs WHERE id=1').fetchone()[0] == 1
+        assert db().execute("SELECT count(*) FROM audit WHERE event='custo do projeto'").fetchone()[0] == 4
+    page = client.get('/projetos/1').get_data(as_text=True)
+    assert 'Lançado errado' in page and 'Mudou para anual' in page
+    dash = client.get('/').get_data(as_text=True)
+    assert 'Faturamento' in dash and 'Lucro' in dash and 'R$ 500,00' in dash
+    for periodo in ('mes', '3m', '6m', '12m', 'ano'):
+        assert client.get('/?periodo=' + periodo).status_code == 200
+    assert client.get('/?periodo=personalizado&inicio=2025-01-01&fim=2025-03-31').status_code == 200
+    assert client.get('/?periodo=personalizado&inicio=2025-03-01&fim=2025-01-01').status_code == 400
+    report = client.get('/relatorios').get_data(as_text=True)
+    assert 'Custos' in report and 'Lucro' in report
+    assert 'Custos' in client.get('/relatorios.csv').get_data(as_text=True)
+    found = client.get('/buscar?q=Custos').get_data(as_text=True)
+    assert 'Cliente Custos' in found and 'Site Custos' in found

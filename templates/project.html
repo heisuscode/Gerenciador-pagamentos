@@ -1,1 +1,152 @@
-{% extends 'base.html' %}{% block content %}<div class="heading"><div><p class="eyebrow">{{ p.client }} · {{ p.model }}</p><h1>{{ p.name }}</h1><p>{{ p.status }} · Investimento {{ p.total_cents|brl }} · Mensal {{ p.effective_monthly|brl }}</p></div><a class="button" href="{{ url_for('edit_project', project_id=p.id) }}">Editar projeto</a><a class="button" href="/projetos/{{ p.id }}/contrato">Gerar contrato</a></div><p>{% if safe_links.site %}<a href="{{ safe_links.site }}" target="_blank" rel="noopener noreferrer">Site ↗</a> {% endif %}{% if safe_links.repo %}<a href="{{ safe_links.repo }}" target="_blank" rel="noopener noreferrer">Repositório ↗</a> {% endif %}<a href="{{ url_for('client_whatsapp', client_id=p.client_id) }}">Preparar conversa no WhatsApp</a></p><section class="panel"><h2>Plano contratado</h2>{% if p.plan_name %}<p>{{ p.plan_name }} · Referência: {{ p.plan_initial_cents|brl }} inicial e {{ p.plan_monthly_cents|brl }}/mês · {{ p.plan_deadline }}</p><p>Serviços: {{ p.contracted_services or "não informados" }}</p>{% else %}<p>Sem plano vinculado.</p>{% endif %}{% if g.user.role == "admin" %}<a href="{{ url_for('project_plan', project_id=p.id) }}">Editar plano e condições</a>{% endif %}</section>{% if p.model == "aluguel" %}<p><a href="{{ url_for('cancellation', project_id=p.id) }}">Cancelamento de mensalidades</a></p>{% endif %}{% if g.user.role == "admin" %}<p><a href="{{ url_for('project_conditions', project_id=p.id) }}">Entrega e condições financeiras</a></p>{% endif %}<section class="panel"><h2>Domínio e hospedagem</h2><p>Domínio: {{ p.domain_name or "não informado" }} · Renovação: {{ p.domain_renewal or "não informada" }}</p><p>Hospedagem: {{ p.hosting_provider or "não informada" }} · Renovação: {{ p.hosting_renewal or "não informada" }}</p><a href="{{ url_for('edit_project', project_id=p.id) }}">Editar domínio e hospedagem</a></section><section class="panel"><h2>Etapas</h2><div class="stages">{% for s in stages %}<details><summary>{{ s.name }} <span>{{ s.status }}</span></summary><form method="post" action="/etapas/{{ s.id }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Situação<select name="status">{% for status in ['não iniciada','em andamento','aguardando aprovação','concluída'] %}<option {% if s.status==status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label><label>Início<input type="date" name="started" value="{{ s.started or '' }}"></label><label>Conclusão<input type="date" name="completed" value="{{ s.completed or '' }}"></label><label>Aprovação do cliente<select name="approval_state">{% for state in ['não informado','não aplicável','pendente','aprovado','rejeitado'] %}<option value="{{ state }}" {% if s.approval_state == state %}selected{% endif %}>{{ state }}</option>{% endfor %}</select></label><label>Data da aprovação ou rejeição<input type="date" name="approval_date" value="{{ s.approval_date or '' }}"></label><label>Responsável pela decisão<input name="approval_by" value="{{ s.approval_by or '' }}"></label><label>Detalhes da aprovação (inclui anotações anteriores)<input name="approval" value="{{ s.approval or '' }}"></label><label>Checklist<textarea name="checklist">{{ s.checklist or '' }}</textarea></label><label>Observações<textarea name="notes">{{ s.notes or '' }}</textarea></label><label>Motivo da alteração<input name="reason" required></label><button>Salvar etapa</button></form><p><a href="{{ url_for('stage_history', stage_id=s.id) }}">Histórico da etapa</a></p></details>{% endfor %}</div></section>{% if not p.delivered %}<section class="panel"><h2>Registrar entrega</h2><p>Serão criadas a cobrança restante e, para aluguel, 12 mensalidades. Deixe o primeiro vencimento vazio para usar um mês após a entrega.</p><form class="grid" method="post" action="/projetos/{{ p.id }}/entrega"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Data real da entrega<input name="delivered" type="date" value="{{ today }}" required></label>{% if p.model=='aluguel' %}<label>Primeiro vencimento (opcional)<input name="first_due" type="date"></label>{% endif %}<button>Confirmar entrega</button></form></section>{% else %}<section class="panel"><h2>Entrega registrada</h2><p>{{ p.delivered }} · Primeiro vencimento: {{ p.first_due or 'não aplicável' }}</p></section>{% endif %}<section class="panel"><h2>Cobranças</h2><div class="table"><table><tr><th>Tipo</th><th>Vencimento</th><th>Valor</th><th>Pago</th><th>Saldo</th></tr>{% for c in charges %}<tr><td><a href="/cobrancas/{{ c.id }}">{{ c.kind }}</a>{% if c.cancelled %} · Cancelada{% endif %}</td><td>{{ c.due }}</td><td>{{ c.amount_cents|brl }}</td><td>{{ c.paid|brl }}</td><td>{{ (0 if c.cancelled else c.amount_cents-c.paid)|brl }}</td></tr>{% endfor %}</table></div></section><section class="panel"><h2>Contratos</h2>{% for c in contracts %}<p><a href="{{ url_for('contract_detail', contract_id=c.id) }}">Versão {{ c.version }} · {{ c.status }}</a> · <a href="/contratos/{{ c.id }}/pdf">Baixar PDF</a></p>{% else %}<p>Nenhuma minuta criada.</p>{% endfor %}<p><a href="https://www.gov.br/governodigital/pt-br/identidade/assinatura-eletronica/assinatura-eletronica/" rel="noopener noreferrer" target="_blank">Portal GOV.BR para assinatura ↗</a> · <a href="https://validar.iti.gov.br/" rel="noopener noreferrer" target="_blank">Validar assinatura ↗</a></p></section>{% endblock %}
+{% extends 'base.html' %}{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('edit_client', client_id=p.client_id) }}">{{ p.client }}</a><span>{{ p.name }}</span>{% endblock %}{% block content %}
+{% set open_charges = charges|rejectattr('cancelled')|selectattr('due', 'lt', today)|list %}
+{% set ns = namespace(overdue=0) %}{% for c in open_charges %}{% if c.amount_cents > c.paid %}{% set ns.overdue = ns.overdue + 1 %}{% endif %}{% endfor %}
+<div class="heading">
+  <div><p class="eyebrow">{{ p.client }} · {{ p.model }}</p><h1>{{ p.name }}</h1><p class="sub"><span class="badge {{ 'ok' if p.status == 'entregue' else 'danger' if p.status == 'cancelado' else 'warn' if p.status == 'pausado' else '' }}">{{ p.status }}</span> · Investimento {{ p.total_cents|brl }} · Mensal {{ p.effective_monthly|brl }}</p></div>
+  <div class="actions">
+    <a class="button ghost" href="{{ url_for('edit_project', project_id=p.id) }}">Editar projeto</a>
+    <a class="button" href="/projetos/{{ p.id }}/contrato">Gerar contrato</a>
+  </div>
+</div>
+
+{% if ns.overdue %}<div class="alert danger" role="alert"><div><p><strong>{{ ns.overdue }} cobrança(s) vencida(s) com saldo.</strong> <a href="#financeiro">Ver financeiro</a></p></div></div>{% endif %}
+{% if p.status == 'cancelado' %}<div class="alert warn"><div><p>Projeto cancelado: cobranças continuam abertas até tratamento financeiro.</p></div></div>{% endif %}
+
+<div data-tabs>
+<section data-tab="Visão geral" id="visao">
+  <div class="cols">
+    <section class="panel"><h2>Plano contratado</h2>
+      {% if p.plan_name %}<dl class="kv"><dt>Plano</dt><dd>{{ p.plan_name }}</dd><dt>Referência</dt><dd>{{ p.plan_initial_cents|brl }} inicial e {{ p.plan_monthly_cents|brl }}/mês</dd><dt>Prazo</dt><dd>{{ p.plan_deadline }}</dd><dt>Serviços</dt><dd>{{ p.contracted_services or "não informados" }}</dd></dl>{% else %}<p class="empty">Sem plano vinculado.</p>{% endif %}
+      {% if g.user.role == "admin" %}<a href="{{ url_for('project_plan', project_id=p.id) }}">Editar plano e condições</a>{% endif %}
+    </section>
+    <section class="panel"><h2>Domínio e hospedagem</h2>
+      <dl class="kv"><dt>Domínio</dt><dd>{{ p.domain_name or "não informado" }}</dd><dt>Renovação</dt><dd>{{ p.domain_renewal or "não informada" }}</dd><dt>Hospedagem</dt><dd>{{ p.hosting_provider or "não informada" }}</dd><dt>Renovação</dt><dd>{{ p.hosting_renewal or "não informada" }}</dd></dl>
+      <a href="{{ url_for('edit_project', project_id=p.id) }}">Editar domínio e hospedagem</a>
+    </section>
+    <section class="panel"><h2>Links e ações</h2>
+      <ul class="list">
+        {% if safe_links.site %}<li><a href="{{ safe_links.site }}" target="_blank" rel="noopener noreferrer">Site ↗</a></li>{% endif %}
+        {% if safe_links.repo %}<li><a href="{{ safe_links.repo }}" target="_blank" rel="noopener noreferrer">Repositório ↗</a></li>{% endif %}
+        <li><a href="{{ url_for('client_whatsapp', client_id=p.client_id) }}">Preparar conversa no WhatsApp</a></li>
+        {% if p.model == "aluguel" %}<li><a href="{{ url_for('cancellation', project_id=p.id) }}">Cancelamento de mensalidades</a></li>{% endif %}
+        {% if g.user.role == "admin" %}<li><a href="{{ url_for('project_conditions', project_id=p.id) }}">Entrega e condições financeiras</a></li>{% endif %}
+      </ul>
+    </section>
+  </div>
+</section>
+
+<section data-tab="Etapas" id="etapas" data-count="{{ stages|selectattr('status', 'equalto', 'concluída')|list|length }}/{{ stages|length }}">
+  <section class="panel"><h2>Etapas</h2>
+  <div class="stages">{% for s in stages %}<details><summary>{{ s.name }} <span class="badge {{ 'ok' if s.status == 'concluída' else 'warn' if s.status == 'aguardando aprovação' else '' }}">{{ s.status }}</span></summary>
+    <form method="post" action="/etapas/{{ s.id }}"><input type="hidden" name="csrf" value="{{ csrf() }}">
+      <label>Situação<select name="status">{% for status in ['não iniciada','em andamento','aguardando aprovação','concluída'] %}<option {% if s.status==status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
+      <label>Início<input type="date" name="started" value="{{ s.started or '' }}"></label>
+      <label>Conclusão<input type="date" name="completed" value="{{ s.completed or '' }}"></label>
+      <label>Aprovação do cliente<select name="approval_state">{% for state in ['não informado','não aplicável','pendente','aprovado','rejeitado'] %}<option value="{{ state }}" {% if s.approval_state == state %}selected{% endif %}>{{ state }}</option>{% endfor %}</select></label>
+      <label>Data da aprovação ou rejeição<input type="date" name="approval_date" value="{{ s.approval_date or '' }}"></label>
+      <label>Responsável pela decisão<input name="approval_by" value="{{ s.approval_by or '' }}"></label>
+      <label>Detalhes da aprovação (inclui anotações anteriores)<input name="approval" value="{{ s.approval or '' }}"></label>
+      <label>Motivo da alteração<input name="reason" required></label>
+      <label>Checklist<textarea name="checklist">{{ s.checklist or '' }}</textarea></label>
+      <label>Observações<textarea name="notes">{{ s.notes or '' }}</textarea></label>
+      <button>Salvar etapa</button>
+    </form>
+    <p><a href="{{ url_for('stage_history', stage_id=s.id) }}">Histórico da etapa</a></p>
+  </details>{% endfor %}</div>
+  </section>
+</section>
+
+<section data-tab="Financeiro" id="financeiro" data-count="{{ ns.overdue if ns.overdue else '' }}" data-hot="1">
+  {% if not p.delivered %}<section class="panel"><h2>Registrar entrega</h2>
+    <div class="alert info"><div><p>Serão criadas a cobrança restante e, para aluguel, 12 mensalidades. Deixe o primeiro vencimento vazio para usar um mês após a entrega.</p></div></div>
+    <form class="grid" method="post" action="/projetos/{{ p.id }}/entrega"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Data real da entrega<input name="delivered" type="date" value="{{ today }}" required></label>{% if p.model=='aluguel' %}<label>Primeiro vencimento (opcional)<input name="first_due" type="date"></label>{% endif %}<button>Confirmar entrega</button></form>
+  </section>{% else %}<div class="alert ok"><div><p><strong>Entrega registrada</strong> em {{ p.delivered }} · Primeiro vencimento: {{ p.first_due or 'não aplicável' }}</p></div></div>{% endif %}
+  <section class="panel"><h2>Cobranças</h2><div class="table"><table><tr><th>Tipo</th><th>Vencimento</th><th>Valor</th><th>Pago</th><th>Saldo</th></tr>{% for c in charges %}{% set bal = 0 if c.cancelled else c.amount_cents-c.paid %}<tr><td><a href="/cobrancas/{{ c.id }}">{{ c.kind }}</a>{% if c.cancelled %} · <span class="badge">Cancelada</span>{% elif bal > 0 and c.due < today %} <span class="badge danger">atrasada</span>{% elif bal <= 0 %} <span class="badge ok">paga</span>{% endif %}</td><td>{{ c.due }}</td><td>{{ c.amount_cents|brl }}</td><td>{{ c.paid|brl }}</td><td>{{ bal|brl }}</td></tr>{% else %}<tr><td colspan="5" class="empty">Nenhuma cobrança.</td></tr>{% endfor %}</table></div></section>
+</section>
+
+{% set s = summary %}
+<section data-tab="Custos e lucro" id="custos" data-count="{{ costs|length }}">
+  {% if s.profit < 0 and p.delivered %}<div class="alert danger"><div><p><strong>Projeto ainda no prejuízo:</strong> {{ s.profit|brl }} até hoje.</p></div></div>{% endif %}
+  {% if s.monthly_cost > s.monthly_revenue and s.monthly_cost %}<div class="alert warn"><div><p>O custo mensal ({{ s.monthly_cost|brl }}) é maior que a mensalidade ({{ s.monthly_revenue|brl }}).</p></div></div>{% endif %}
+  <p class="section-title">Realizado até hoje</p>
+  <div class="metrics">
+    <article class="panel"><span>Receita recebida</span><strong class="num">{{ s.received|brl }}</strong></article>
+    <article class="panel"><span>Custo de criação</span><strong class="num">{{ s.creation|brl }}</strong></article>
+    <article class="panel"><span>Manutenção acumulada</span><strong class="num">{{ s.maintenance_to_date|brl }}</strong></article>
+    <article class="panel kpi"><span>Lucro até hoje</span><strong class="num {{ 'pos' if s.profit > 0 else 'neg' if s.profit < 0 else '' }}">{{ s.profit|brl }}</strong><small>{% if s.margin is not none %}Margem {{ s.margin|string|replace('.', ',') }}%{% else %}Sem receita ainda{% endif %}</small></article>
+  </div>
+  <p class="section-title">Mensal</p>
+  <div class="metrics">
+    <article class="panel"><span>Mensalidade</span><strong class="num">{{ s.monthly_revenue|brl }}</strong></article>
+    <article class="panel"><span>Custo mensal atual</span><strong class="num">{{ s.monthly_cost|brl }}</strong></article>
+    <article class="panel"><span>Lucro mensal</span><strong class="num {{ 'pos' if s.monthly_profit > 0 else 'neg' if s.monthly_profit < 0 else '' }}">{{ s.monthly_profit|brl }}</strong></article>
+    <article class="panel"><span>Payback</span><strong>{% if s.payback %}{{ s.payback.strftime('%m/%Y') }}{% elif s.spent %}Sem previsão{% else %}—{% endif %}</strong><small>{% if s.payback and s.payback_projected %}previsão pelo lucro mensal{% elif s.payback %}mês em que se pagou{% elif s.spent %}lucro mensal não cobre o saldo{% else %}nenhum custo lançado{% endif %}</small></article>
+  </div>
+  <section class="panel"><h2>Previsto × realizado</h2>
+    <div class="table"><table><tr><th></th><th class="num">Previsto (até {{ s.forecast_until }})</th><th class="num">Realizado (hoje)</th></tr>
+      <tr><td>Receita</td><td class="num">{{ s.forecast_revenue|brl }}</td><td class="num">{{ s.received|brl }}</td></tr>
+      <tr><td>Custos</td><td class="num">{{ s.forecast_costs|brl }}</td><td class="num">{{ s.spent|brl }}</td></tr>
+      <tr><td><strong>Lucro</strong></td><td class="num {{ 'pos' if s.forecast_profit > 0 else 'neg' if s.forecast_profit < 0 else '' }}">{{ s.forecast_profit|brl }}</td><td class="num {{ 'pos' if s.profit > 0 else 'neg' if s.profit < 0 else '' }}">{{ s.profit|brl }}</td></tr>
+    </table></div>
+    <details class="help"><summary>Como é calculado</summary><p>Previsto usa as cobranças não canceladas do projeto e os custos até o último vencimento. Realizado usa só o que foi recebido de fato (principal + juros, sem estornos) e os custos até hoje. A manutenção conta cada mês civil em que o custo está ativo; custos anuais são divididos por 12.</p></details>
+  </section>
+
+  <section class="panel"><h2>Custos lançados</h2>
+    <div class="table"><table><tr><th>Descrição</th><th>Tipo</th><th>Categoria</th><th>Periodicidade</th><th>Início</th><th>Fim</th><th class="num">Valor</th><th class="num">Equivale/mês</th><th></th></tr>
+    {% for c in costs %}<tr><td>{{ c.description }}</td><td><span class="badge">{{ c.kind }}</span></td><td>{{ c.category or '—' }}</td><td>{{ c.period }}</td><td>{{ c.start_on }}</td><td>{{ c.end_on or '—' }}</td><td class="num">{{ c.amount_cents|brl }}</td><td class="num">{{ c|monthly|brl }}</td>
+      <td><details><summary>Editar</summary>
+        <form method="post" class="grid" action="{{ url_for('edit_cost', cost_id=c.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="kind" value="{{ c.kind }}">
+          <label>Descrição<input name="description" value="{{ c.description }}" maxlength="200" required></label>
+          <label>Categoria<input name="category" value="{{ c.category }}" list="cat-{{ c.kind }}" maxlength="80"></label>
+          <label>Valor (R$)<input name="amount" type="number" min="0" step="0.01" value="{{ '%.2f'|format(c.amount_cents / 100) }}" required></label>
+          {% if c.kind == 'manutenção' %}<label>Periodicidade<select name="period">{% for per in ['mensal','anual'] %}<option {% if c.period == per %}selected{% endif %}>{{ per }}</option>{% endfor %}</select></label>{% endif %}
+          <label>{{ 'Data' if c.kind == 'criação' else 'Início' }}<input type="date" name="start_on" value="{{ c.start_on }}" required></label>
+          {% if c.kind == 'manutenção' %}<label>Fim (opcional)<input type="date" name="end_on" value="{{ c.end_on or '' }}"></label>{% endif %}
+          <label>Motivo da alteração<input name="reason" required></label>
+          <label>Observação<textarea name="notes">{{ c.notes }}</textarea></label>
+          <button>Salvar custo</button>
+        </form>
+        <form method="post" class="danger-zone" action="{{ url_for('delete_cost', cost_id=c.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Motivo da exclusão<input name="reason" required></label><label><input type="checkbox" name="confirm" value="sim" required> Confirmo a exclusão deste custo</label><button>Excluir custo</button></form>
+      </details></td></tr>
+    {% else %}<tr><td colspan="9" class="empty">Nenhum custo lançado. Use os formulários abaixo para registrar quanto custou criar e quanto custa manter este projeto.</td></tr>{% endfor %}
+    </table></div>
+  </section>
+
+  {% for kind, cats in cost_categories.items() %}<datalist id="cat-{{ kind }}">{% for cat in cats %}<option value="{{ cat }}">{% endfor %}</datalist>{% endfor %}
+  <div class="cols">
+    <section class="panel"><h2>Adicionar custo de criação</h2><p>Gasto único para construir o projeto: template, plugins, freelancer, imagens…</p>
+      <form method="post" class="grid" action="{{ url_for('add_cost', project_id=p.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="kind" value="criação">
+        <label>Descrição<input name="description" maxlength="200" required></label>
+        <label>Categoria<input name="category" list="cat-criação" maxlength="80"></label>
+        <label>Valor (R$)<input name="amount" type="number" min="0" step="0.01" required></label>
+        <label>Data<input type="date" name="start_on" value="{{ today }}" required></label>
+        <label>Motivo do lançamento<input name="reason" value="Lançamento de custo" required></label>
+        <label>Observação<textarea name="notes"></textarea></label>
+        <button>Adicionar custo de criação</button>
+      </form>
+    </section>
+    <section class="panel"><h2>Adicionar custo de manutenção</h2><p>Custo recorrente: hospedagem, domínio, e-mail, APIs, ferramentas, suporte…</p>
+      <form method="post" class="grid" action="{{ url_for('add_cost', project_id=p.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="kind" value="manutenção">
+        <label>Descrição<input name="description" maxlength="200" required></label>
+        <label>Categoria<input name="category" list="cat-manutenção" maxlength="80"></label>
+        <label>Valor (R$)<input name="amount" type="number" min="0" step="0.01" required></label>
+        <label>Periodicidade<select name="period"><option>mensal</option><option>anual</option></select></label>
+        <label>Início<input type="date" name="start_on" value="{{ today }}" required></label>
+        <label>Fim (opcional)<input type="date" name="end_on"></label>
+        <label>Motivo do lançamento<input name="reason" value="Lançamento de custo" required></label>
+        <label>Observação<textarea name="notes"></textarea></label>
+        <button>Adicionar custo mensal</button>
+      </form>
+    </section>
+  </div>
+  {% with history = cost_history %}{% include '_change_history.html' %}{% endwith %}
+</section>
+
+<section data-tab="Contratos" id="contratos" data-count="{{ contracts|length }}">
+  <section class="panel"><h2>Contratos</h2>
+    <ul class="list">{% for c in contracts %}<li><a href="{{ url_for('contract_detail', contract_id=c.id) }}">Versão {{ c.version }} · {{ c.status }}</a><a href="/contratos/{{ c.id }}/pdf">Baixar PDF</a></li>{% else %}<li class="empty">Nenhuma minuta criada.</li>{% endfor %}</ul>
+    <p class="back"><a href="https://www.gov.br/governodigital/pt-br/identidade/assinatura-eletronica/assinatura-eletronica/" rel="noopener noreferrer" target="_blank">Portal GOV.BR para assinatura ↗</a> · <a href="https://validar.iti.gov.br/" rel="noopener noreferrer" target="_blank">Validar assinatura ↗</a></p>
+  </section>
+</section>
+</div>
+{% endblock %}

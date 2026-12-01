@@ -1,1 +1,58 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HeisusCode · Gestão</title><link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}"></head><body><div class="layout"><aside><a class="brand" href="/">◈ HeisusCode <small>GESTÃO PRIVADA</small></a><nav><a href="/">Visão geral</a><a href="/clientes">Clientes</a><a href="/diagnosticos">Diagnósticos</a><a href="/projetos">Projetos</a><a href="/planos">Planos</a>{% if g.user and g.user.role == "admin" %}<a href="{{ url_for('users') }}">Usuários</a><a href="{{ url_for('company_settings') }}">Empresa</a><a href="{{ url_for('interest_settings') }}">Taxa de juros</a><a href="{{ url_for('alert_settings') }}">Alertas</a>{% endif %}<a href="{{ url_for('change_password') }}">Trocar senha</a><a href="{{ url_for('reports') }}">Relatórios</a><a href="/exportar.csv">Exportar cobranças</a></nav><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="secondary">Sair</button></form></aside><main>{% if demo_preview() %}<p class="demo-banner"><strong>PRÉVIA VISUAL DEMONSTRATIVA:</strong> dados fictícios em armazenamento temporário (sem persistência real). Não insira dados reais.</p>{% endif %}<header><span>ÁREA ADMINISTRATIVA</span><strong>Seu negócio, em perspectiva.</strong></header>{% for message in get_flashed_messages() %}<p class="notice">{{ message }}</p>{% endfor %}{% block content %}{% endblock %}</main></div></body></html>
+{%- set path = request.path -%}
+{%- macro icon(name) -%}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#{{ name }}"></use></svg>{%- endmacro -%}
+{%- macro nav(href, label, ico, prefixes=(), count=0, hot=False) -%}
+{%- set active = path == href or (prefixes and path.startswith(prefixes)) -%}
+<a href="{{ href }}"{% if active %} class="active" aria-current="page"{% endif %}>{{ icon(ico) }}<span>{{ label }}</span>{% if count %}<span class="count{{ ' hot' if hot }}">{{ count }}</span>{% endif %}</a>
+{%- endmacro -%}
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HeisusCode · Gestão</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
+<script src="{{ url_for('static',filename='app.js') }}" defer></script>
+</head>
+<body>
+<a class="skip" href="#conteudo">Pular para o conteúdo</a>
+<div class="layout">
+<aside>
+  <a class="brand" href="/">◈ HeisusCode <small>GESTÃO</small></a>
+  <nav aria-label="Principal">
+    {{ nav('/', 'Painel', 'painel', ('/painel',), nav_counts.atrasadas, True) }}
+    <span class="nav-label">Relacionamento</span>
+    {{ nav('/clientes', 'Clientes', 'clientes', ('/clientes',)) }}
+    {{ nav('/diagnosticos', 'Diagnósticos', 'diagnosticos', ('/diagnosticos',), nav_counts.diagnosticos) }}
+    <span class="nav-label">Projetos</span>
+    {{ nav('/projetos', 'Projetos', 'projetos', ('/projetos', '/etapas', '/contratos', '/custos', '/cancelamentos')) }}
+    {{ nav('/planos', 'Planos', 'planos', ('/planos',)) }}
+    <span class="nav-label">Financeiro</span>
+    {{ nav(url_for('reports'), 'Relatórios', 'relatorios', ('/relatorios', '/cobrancas', '/pagamentos')) }}
+    <a href="/exportar.csv">{{ icon('exportar') }}<span>Exportar cobranças</span></a>
+    <span class="nav-label">Conta</span>
+    {% if g.user and g.user.role == "admin" %}{{ nav(url_for('company_settings'), 'Configurações', 'config', ('/configuracoes', '/usuarios')) }}{% endif %}
+    {{ nav(url_for('change_password'), 'Trocar senha', 'senha') }}
+  </nav>
+  <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="secondary">Sair</button></form>
+</aside>
+<main id="conteudo">
+  <div class="topbar">
+    <form class="search" method="get" action="{{ url_for('search') }}" role="search">{{ icon('busca') }}<input id="busca" name="q" placeholder="Buscar cliente, projeto, cobrança…" aria-label="Buscar" value="{{ request.args.get('q', '') if path == '/buscar' else '' }}"><kbd>Ctrl K</kbd></form>
+    <details class="new-menu"><summary class="button">{{ icon('mais') }} Novo</summary>
+      <div class="menu">
+        <a href="{{ url_for('clients') }}#novo">Cliente</a>
+        <a href="{{ url_for('projects') }}#novo">Projeto</a>
+        <a href="{{ url_for('diagnostics') }}#novo">Diagnóstico</a>
+        <a href="{{ url_for('dashboard_list', group='pendentes') }}">Recebimento</a>
+      </div>
+    </details>
+  </div>
+  <nav class="crumbs" aria-label="Você está em">{% block crumbs %}{% endblock %}</nav>
+  {% for message in get_flashed_messages() %}
+  <div class="alert ok" role="status"><div><p>{{ message }}</p></div><button type="button" class="close" aria-label="Fechar">×</button></div>
+  {% endfor %}
+  {% block content %}{% endblock %}
+</main>
+</div>
+</body>
+</html>

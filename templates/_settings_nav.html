@@ -1,0 +1,2 @@
+<div class="heading"><div><p class="eyebrow">Administração</p><h1>Configurações</h1></div></div>
+<nav class="tabbar" aria-label="Configurações">{% for ep, label in [('company_settings','Empresa'),('users','Usuários'),('interest_settings','Taxa de juros'),('alert_settings','Alertas')] %}<a class="tab" href="{{ url_for(ep) }}"{% if request.endpoint == ep %} aria-selected="true" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>

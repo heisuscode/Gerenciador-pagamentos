@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block crumbs %}<a href="/">Painel</a><span>Busca</span>{% endblock %}
+{% block content %}
+<div class="heading"><div><p class="eyebrow">Busca</p><h1>{{ 'Resultados para “' ~ q ~ '”' if q else 'Buscar' }}</h1>{% if q %}<p class="sub">{{ total }} resultado(s)</p>{% endif %}</div></div>
+<form method="get" class="inline"><label>O que você procura?<input name="q" value="{{ q }}" placeholder="Cliente, projeto, cobrança ou contrato" autofocus></label><button>Buscar</button></form>
+{% if q and not total %}<div class="alert info"><div><p>Nada encontrado para “{{ q }}”. Tente parte do nome do cliente ou do projeto.</p></div></div>{% endif %}
+{% for group, items in results.items() if items %}
+<section class="panel"><h2>{{ group }} <span class="badge">{{ items|length }}</span></h2>
+  <ul class="list">{% for item in items %}<li><a href="{{ item.url }}">{{ item.label }}</a><span class="meta">{{ item.detail }}</span></li>{% endfor %}</ul>
+</section>
+{% endfor %}
+{% endblock %}

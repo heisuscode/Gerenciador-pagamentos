@@ -25,13 +25,12 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from pypdf import PdfReader
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
-from finance import entry, installment_day, interest, money
+from finance import active_in, costs_between, entry, installment_day, interest, money, month_end, month_start, monthly_cents, project_summary
 
 ROOT = Path(__file__).resolve().parent
-DEMO_PREVIEW = os.environ.get('HEISUS_DEMO_PREVIEW') == '1'
-DEFAULT_DB = '/tmp/heisus_demo.sqlite3' if DEMO_PREVIEW else str(ROOT / 'instance' / 'gestao.sqlite3')
+DEFAULT_DB = str(ROOT / 'instance' / 'gestao.sqlite3')
 app = Flask(__name__)
-app.config.update(SECRET_KEY=os.environ.get('HEISUS_SECRET'), DATABASE=os.environ.get('HEISUS_DB', DEFAULT_DB), DEMO_PREVIEW=DEMO_PREVIEW, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=os.environ.get('HEISUS_HTTPS') == '1', MAX_CONTENT_LENGTH=2 * 1024 * 1024)
+app.config.update(SECRET_KEY=os.environ.get('HEISUS_SECRET'), DATABASE=os.environ.get('HEISUS_DB', DEFAULT_DB), SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=os.environ.get('HEISUS_HTTPS') == '1', MAX_CONTENT_LENGTH=2 * 1024 * 1024)
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
 def db():
@@ -87,50 +86,25 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('012_company_settings',)).fetchone():
         migration = (ROOT / 'migrations' / '012_company_settings.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('012_company_settings');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('013_project_costs',)).fetchone():
+        migration = (ROOT / 'migrations' / '013_project_costs.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('013_project_costs');\nCOMMIT;")
     db().commit()
 
 def csrf():
     return session.setdefault('csrf', secrets.token_urlsafe(32))
 
 app.jinja_env.globals['csrf'] = csrf
-app.jinja_env.globals['demo_preview'] = lambda: bool(app.config.get('DEMO_PREVIEW'))
+app.jinja_env.filters['monthly'] = lambda cost: monthly_cents(cost)
+def brl_short(cents):
+    v = (cents or 0) / 100
+    if abs(v) >= 1000: return ('R$ %.1f mil' % (v / 1000)).replace('.', ',')
+    return 'R$ %d' % round(v)
+app.jinja_env.filters['brl_short'] = brl_short
 app.jinja_env.filters['brl'] = lambda cents: f'R$ {int(cents or 0)/100:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
-
-DEMO_EMAIL = 'demo@heisuscode.exemplo'
-DEMO_PASSWORD = 'DemoVisual2026!'
-
-def ensure_demo_preview():
-    init_db()
-    if db().execute('SELECT count(*) FROM users').fetchone()[0]:
-        return
-    today = date.today()
-    db().execute('INSERT INTO users(email,password_hash,role) VALUES (?,?,?)', (DEMO_EMAIL, generate_password_hash(DEMO_PASSWORD), 'admin'))
-    db().execute("UPDATE company_settings SET name=?,document=?,responsible=?,address=?,city_forum=?,email=?,phone=?,website=?,payment_instructions=? WHERE id=1", ('HeisusCode (Exemplo)', '00.000.000/0001-00', 'Responsável Exemplo', 'Av. Exemplo, 100 — Sala 2', 'São Paulo/SP', 'contato@heisuscode.exemplo', '+55 11 90000-0000', 'https://heisuscode.dev', 'Pix informativo de exemplo — não realizar pagamentos nesta prévia.'))
-    c1 = db().execute('INSERT INTO clients(name,company,document,phone,whatsapp,email,address,instagram,website,business_area,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)', ('Ana Clara (Exemplo)', 'Studio Aurora (Exemplo)', '12.345.678/0001-90', '11 91111-1111', '+55 11 91111-1111', 'ana@exemplo.invalid', 'Rua das Flores, 42 — Exemplo', 'https://instagram.com/studioauroraexemplo', 'https://aurora.exemplo.invalid', 'Arquitetura e Interiores', 'Cliente fictício para prévia visual.')).lastrowid
-    c2 = db().execute('INSERT INTO clients(name,company,document,phone,whatsapp,email,address,business_area,notes) VALUES (?,?,?,?,?,?,?,?,?)', ('Marcos Silva (Exemplo)', 'Café Cerrado (Exemplo)', '98.765.432/0001-10', '11 92222-2222', '+55 11 92222-2222', 'marcos@exemplo.invalid', 'Rua Central, 88 — Exemplo', 'Cafeteria artesanal', 'Cliente fictício para prévia visual.')).lastrowid
-    db().execute('INSERT INTO diagnostics(client_id,status,realized,requested,completed,sent,mobile,speed,google_presence,contact,positives,problems,suggestions,responsible,whatsapp,analyzed_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (c1, 'enviado', 1, (today - timedelta(days=45)).isoformat(), (today - timedelta(days=43)).isoformat(), (today - timedelta(days=42)).isoformat(), 'Bom', 'Média', 'Perfil básico', 'WhatsApp visível', 'Identidade visual forte', 'Carregamento lento no celular', 'Otimizar imagens e revisar estrutura', 'Equipe Exemplo', '+55 11 91111-1111', 'https://aurora.exemplo.invalid'))
-    db().execute('INSERT INTO diagnostics(client_id,status,realized,requested,responsible,whatsapp) VALUES (?,?,?,?,?,?)', (c2, 'pendente', 0, (today - timedelta(days=3)).isoformat(), 'Equipe Exemplo', '+55 11 92222-2222'))
-    p1 = db().execute('INSERT INTO projects(client_id,name,description,kind,model,status,total_cents,entry_cents,monthly_cents,expected,delivered,first_due,site,repo,plan_id,plan_name,plan_initial_cents,plan_monthly_cents,plan_deadline,contracted_services,domain_name,domain_renewal,hosting_provider,hosting_renewal,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (c1, 'Site Institucional Aurora (Exemplo)', 'Site institucional com portfólio e contato.', 'Site institucional', 'aluguel', 'entregue', 120000, 60000, 18000, (today - timedelta(days=35)).isoformat(), (today - timedelta(days=35)).isoformat(), (today - timedelta(days=5)).isoformat(), 'https://aurora.exemplo.invalid', 'https://github.com/heisuscode/Gerenciador-pagamentos', 1, 'Site Institucional — Aluguel (Exemplo)', 120000, 18000, '15 dias úteis', 'Layout responsivo, SEO básico, manutenção mensal e hospedagem', 'aurora-exemplo.com.br', (today + timedelta(days=10)).isoformat(), 'Provedor Exemplo', (today + timedelta(days=20)).isoformat(), 'Projeto fictício para visualização.')).lastrowid
-    for st_name in ('Diagnóstico', 'Proposta e Contrato', 'Design e Estrutura', 'Desenvolvimento', 'Publicação e Entrega'):
-        db().execute('INSERT INTO stages(project_id,name,status,started,completed,approval_state,approval_by,approval_date) VALUES (?,?,?,?,?,?,?,?)', (p1, st_name, 'concluída', (today - timedelta(days=40)).isoformat(), (today - timedelta(days=35)).isoformat(), 'aprovado', 'Ana Clara (Exemplo)', (today - timedelta(days=35)).isoformat()))
-    ch1 = db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p1, 'entrada', 60000, (today - timedelta(days=40)).isoformat())).lastrowid
-    db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_rate_pct,interest_calculated_on,interest_through_date,interest_suggested_cents,interest_applied) VALUES (?,?,?,?,?,?,?,?,?,?,?)', (ch1, 60000, 0, (today - timedelta(days=40)).isoformat(), 'Pix', 'Entrada exemplo', '5', (today - timedelta(days=40)).isoformat(), (today - timedelta(days=40)).isoformat(), 0, 0))
-    ch2 = db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p1, 'restante', 60000, (today - timedelta(days=30)).isoformat())).lastrowid
-    db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_rate_pct,interest_calculated_on,interest_through_date,interest_suggested_cents,interest_applied) VALUES (?,?,?,?,?,?,?,?,?,?,?)', (ch2, 60000, 0, (today - timedelta(days=30)).isoformat(), 'Pix', 'Restante exemplo', '5', (today - timedelta(days=30)).isoformat(), (today - timedelta(days=30)).isoformat(), 0, 0))
-    db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p1, 'mensalidade', 18000, (today - timedelta(days=5)).isoformat()))
-    db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p1, 'mensalidade', 18000, (today + timedelta(days=5)).isoformat()))
-    db().execute('INSERT INTO contracts(project_id,version,body,status) VALUES (?,?,?,?)', (p1, 1, 'MINUTA OPERACIONAL DE EXEMPLO — REVISÃO JURÍDICA NECESSÁRIA\n\nCONTRATANTE: Ana Clara (Exemplo)\nCONTRATADA: HeisusCode (Exemplo)\nOBJETO: Site Institucional Aurora (Exemplo)\nInvestimento: R$ 1.200,00; Mensalidade: R$ 180,00.', 'enviado'))
-    p2 = db().execute('INSERT INTO projects(client_id,name,description,kind,model,status,total_cents,entry_cents,monthly_cents,expected,plan_id,plan_name,plan_initial_cents,plan_monthly_cents,plan_deadline,contracted_services,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (c2, 'Landing Page Café Cerrado (Exemplo)', 'Página promocional de lançamento.', 'Landing page', 'venda', 'em desenvolvimento', 150000, 75000, 0, (today + timedelta(days=6)).isoformat(), 2, 'Negócio', 29990, 24990, '10 a 15 dias', 'Vitrine; até cinco páginas; design exclusivo; formulários; SEO aprimorado', 'Projeto fictício em andamento.')).lastrowid
-    for st_name, st_status in (('Diagnóstico', 'concluída'), ('Proposta e Contrato', 'concluída'), ('Design e Estrutura', 'em andamento'), ('Desenvolvimento', 'não iniciada'), ('Publicação e Entrega', 'não iniciada')):
-        db().execute('INSERT INTO stages(project_id,name,status,started) VALUES (?,?,?,?)', (p2, st_name, st_status, (today - timedelta(days=7)).isoformat() if st_status != 'não iniciada' else None))
-    ch3 = db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p2, 'entrada', 75000, (today - timedelta(days=6)).isoformat())).lastrowid
-    db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_rate_pct,interest_calculated_on,interest_through_date,interest_suggested_cents,interest_applied) VALUES (?,?,?,?,?,?,?,?,?,?,?)', (ch3, 75000, 0, (today - timedelta(days=6)).isoformat(), 'Pix', 'Entrada exemplo', '5', (today - timedelta(days=6)).isoformat(), (today - timedelta(days=6)).isoformat(), 0, 0))
-    db().commit()
 
 @app.before_request
 def security():
-    if app.config.get('DEMO_PREVIEW'):
-        ensure_demo_preview()
     if not app.config['SECRET_KEY'] or (not app.config.get('TESTING') and len(app.config['SECRET_KEY']) < 32):
         abort(503, 'Configure HEISUS_SECRET com pelo menos 32 caracteres antes de iniciar.')
     if request.method == 'POST':
@@ -142,7 +116,7 @@ def security():
         if not g.user or not g.user['active'] or session.get('session_version') != g.user['session_version']:
             session.clear()
             g.user = None
-    if request.endpoint not in ('login', 'demo_login', 'static') and not g.user:
+    if request.endpoint not in ('login', 'static') and not g.user:
         return redirect(url_for('login'))
 
 @app.after_request
@@ -278,18 +252,6 @@ def logout():
     session.clear()
     return redirect(url_for('login'))
 
-@app.post('/demo-entrar')
-def demo_login():
-    if not app.config.get('DEMO_PREVIEW'):
-        abort(404)
-    user = db().execute('SELECT * FROM users WHERE email=? AND active=1', (DEMO_EMAIL,)).fetchone()
-    if not user:
-        abort(503)
-    session.clear()
-    session['user_id'] = user['id']
-    session['session_version'] = user['session_version']
-    return redirect(url_for('dashboard'))
-
 @app.route('/minha-senha', methods=['GET', 'POST'])
 def change_password():
     if request.method == 'POST':
@@ -390,10 +352,104 @@ def company_settings():
         return redirect(url_for('company_settings'))
     return render_template('company_settings.html', company=company, fields=COMPANY_FIELDS)
 
+PERIODS = {'mes': 'Mês atual', '3m': 'Últimos 3 meses', '6m': 'Últimos 6 meses', '12m': 'Últimos 12 meses', 'ano': 'Este ano', 'personalizado': 'Personalizado'}
+
+def dashboard_period(args, today):
+    """Período escolhido e o período anterior de mesmo tamanho, para a variação dos KPIs."""
+    key = args.get('periodo', 'mes')
+    if key not in PERIODS: abort(400, 'Período inválido')
+    if key == 'personalizado':
+        start, end = date.fromisoformat(iso(args.get('inicio', ''))), date.fromisoformat(iso(args.get('fim', '')))
+        if start > end: abort(400, 'Período inválido')
+        days = (end - start).days + 1
+        return key, start, end, start - timedelta(days=days), start - timedelta(days=1)
+    if key == 'ano':
+        return key, date(today.year, 1, 1), date(today.year, 12, 31), date(today.year - 1, 1, 1), date(today.year - 1, 12, 31)
+    n = {'mes': 1, '3m': 3, '6m': 6, '12m': 12}[key]
+    start = installment_day(month_start(today), -(n - 1))
+    return key, start, month_end(today), installment_day(start, -n), start - timedelta(days=1)
+
+def revenue_between(start, end):
+    return db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM active_payments WHERE paid_on>=? AND paid_on<=?', (start.isoformat(), end.isoformat())).fetchone()[0]
+
+def mrr_at(projects, terms, d):
+    """Soma das mensalidades vigentes em `d` dos aluguéis entregues até `d` e não cancelados (situação atual)."""
+    total = 0
+    for p in projects:
+        if p['model'] == 'aluguel' and p['delivered'] and p['delivered'] <= d.isoformat() and p['status'] != 'cancelado':
+            monthly = p['monthly_cents']
+            for t in terms:
+                if t['project_id'] == p['id'] and t['effective_on'] <= d.isoformat(): monthly = t['monthly_cents']
+            total += monthly
+    return total
+
+def delta(current, previous):
+    return None if not previous else round((current - previous) * 100 / abs(previous), 1)
+
+def bar_geometry(months, width=720, height=220, left=64, bottom=26):
+    """Barras agrupadas (receita, custos, lucro) num único eixo em R$; lucro negativo desce do zero."""
+    values = [v for m in months for v in (m['revenue'], m['costs'], m['profit'])]
+    top, low = max(values + [1]), min(values + [0])
+    span = top - low
+    plot_h, plot_w = height - bottom - 8, width - left - 8
+    y = lambda v: 8 + (top - v) * plot_h / span
+    slot = plot_w / len(months)
+    bar = max(3, slot / 4 - 2)
+    bars = []
+    for i, m in enumerate(months):
+        for j, (key, label) in enumerate((('revenue', 'Receita'), ('costs', 'Custos'), ('profit', 'Lucro'))):
+            v = m[key]
+            y0, y1 = sorted((y(0), y(v)))
+            bars.append({'x': round(left + i * slot + slot / 2 - 1.5 * bar - 2 + j * (bar + 2), 1), 'y': round(y0, 1), 'w': round(bar, 1), 'h': round(max(1, y1 - y0), 1), 'cls': key, 'title': f"{label} {m['label']}: " + app.jinja_env.filters['brl'](v)})
+    ticks = [{'y': round(y(low + span * k / 4), 1), 'value': low + span * k / 4} for k in range(5)]
+    labels = [{'x': round(left + i * slot + slot / 2, 1), 'text': m['short']} for i, m in enumerate(months)]
+    return {'w': width, 'h': height, 'left': left, 'zero': round(y(0), 1), 'bars': bars, 'ticks': ticks, 'labels': labels}
+
+def line_geometry(points, width=720, height=160, left=64, bottom=26):
+    top = max([p['value'] for p in points] + [1])
+    plot_h, plot_w = height - bottom - 12, width - left - 12
+    step = plot_w / max(1, len(points) - 1)
+    pts = [{'x': round(left + i * step, 1), 'y': round(12 + (top - p['value']) * plot_h / top, 1), **p} for i, p in enumerate(points)]
+    return {'w': width, 'h': height, 'left': left, 'points': pts, 'path': ' '.join(f"{q['x']},{q['y']}" for q in pts), 'ticks': [{'y': round(12 + plot_h * (1 - k / 2), 1), 'value': top * k / 2} for k in range(3)], 'base': height - bottom}
+
 @app.get('/')
 def dashboard():
     data = dashboard_data()
-    return render_template('dashboard.html', **data)
+    today = date.today()
+    key, start, end, prev_start, prev_end = dashboard_period(request.args, today)
+    costs, projects = data['all_costs'], data['projects']
+    terms = db().execute('SELECT project_id, effective_on, monthly_cents FROM rental_term_changes ORDER BY effective_on, id').fetchall()
+    revenue, prev_revenue = revenue_between(start, end), revenue_between(prev_start, prev_end)
+    spent, prev_spent = costs_between(costs, start, end), costs_between(costs, prev_start, prev_end)
+    profit, prev_profit = revenue - spent, prev_revenue - prev_spent
+    margin = round(profit * 100 / revenue, 1) if revenue else None
+    prev_margin = round(prev_profit * 100 / prev_revenue, 1) if prev_revenue else None
+    upto = min(end, today)
+    mrr, prev_mrr = mrr_at(projects, terms, upto), mrr_at(projects, terms, prev_end)
+    upkeep = sum(monthly_cents(c) for c in costs if c['kind'] == 'manutenção' and active_in(c, upto))
+    prev_upkeep = sum(monthly_cents(c) for c in costs if c['kind'] == 'manutenção' and active_in(c, prev_end))
+    kpis = [
+        {'label': 'Faturamento', 'hint': 'recebido no período', 'value': revenue, 'delta': delta(revenue, prev_revenue), 'good_up': True, 'url': url_for('reports', start=start.isoformat(), end=end.isoformat()) + '#recebimentos'},
+        {'label': 'Lucro', 'hint': 'faturamento − custos', 'value': profit, 'delta': delta(profit, prev_profit), 'good_up': True, 'signed': True, 'url': url_for('reports', start=start.isoformat(), end=end.isoformat()) + '#custos'},
+        {'label': 'Margem', 'hint': 'lucro ÷ faturamento', 'pct': margin, 'delta': None if margin is None or prev_margin is None else round(margin - prev_margin, 1), 'pp': True, 'good_up': True, 'url': url_for('reports', start=start.isoformat(), end=end.isoformat())},
+        {'label': 'Custos', 'hint': 'criação + manutenção no período', 'value': spent, 'delta': delta(spent, prev_spent), 'good_up': False, 'url': url_for('reports', start=start.isoformat(), end=end.isoformat()) + '#custos'},
+        {'label': 'Receita recorrente (MRR)', 'hint': 'mensalidades dos aluguéis ativos', 'value': mrr, 'delta': delta(mrr, prev_mrr), 'good_up': True, 'url': url_for('dashboard_list', group='alugueis')},
+        {'label': 'Custo mensal de manutenção', 'hint': 'todos os projetos, hoje', 'value': upkeep, 'delta': delta(upkeep, prev_upkeep), 'good_up': False, 'url': url_for('dashboard_list', group='custo-maior')},
+    ]
+    months_series = []
+    for i in range(-11, 1):
+        m = installment_day(month_start(today), i)
+        rev, cst = revenue_between(m, month_end(m)), costs_between(costs, m, month_end(m))
+        months_series.append({'label': m.strftime('%m/%Y'), 'short': m.strftime('%m/%y'), 'start': m.isoformat(), 'end': month_end(m).isoformat(), 'revenue': rev, 'costs': cst, 'profit': rev - cst, 'mrr': mrr_at(projects, terms, min(month_end(m), today))})
+    rng = (start.isoformat(), end.isoformat())
+    top_clients = db().execute('SELECT cl.id, cl.name, sum(pay.principal_cents+pay.interest_cents) total FROM active_payments pay JOIN charges c ON c.id=pay.charge_id JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE pay.paid_on>=? AND pay.paid_on<=? GROUP BY cl.id ORDER BY total DESC LIMIT 5', rng).fetchall()
+    methods = db().execute('SELECT method, sum(principal_cents+interest_cents) total, count(*) n FROM active_payments WHERE paid_on>=? AND paid_on<=? GROUP BY method ORDER BY total DESC', rng).fetchall()
+    ranked = sorted((p for p in projects if data['summaries'][p['id']]['received'] or data['summaries'][p['id']]['spent']), key=lambda p: data['summaries'][p['id']]['profit'], reverse=True)
+    counts = {'clientes': data['clients_count'], 'projetos': len(projects), 'desenvolvimento': sum(p['status'] == 'em desenvolvimento' for p in projects), 'entregues': sum(bool(p['delivered']) for p in projects), 'cancelados': sum(p['status'] == 'cancelado' for p in projects), 'alugueis': len(data['groups']['alugueis'][1]), 'vendas': sum(p['model'] == 'venda' for p in projects), 'diagnosticos': len(data['groups']['diagnosticos-pendentes'][1])}
+    return render_template('dashboard.html', **data, periods=PERIODS, period=key, p_start=start.isoformat(), p_end=end.isoformat(), prev_label=prev_start.strftime('%d/%m/%Y') + ' a ' + prev_end.strftime('%d/%m/%Y'),
+                           kpis=kpis, counts=counts, months_series=months_series, bars=bar_geometry(months_series), mrr_line=line_geometry([{'label': m['label'], 'value': m['mrr']} for m in months_series]),
+                           top_clients=top_clients, top_max=max([c['total'] for c in top_clients] + [1]), methods=methods, methods_max=max([m['total'] for m in methods] + [1]),
+                           best=ranked[:5], worst=[p for p in reversed(ranked) if data['summaries'][p['id']]['profit'] < 0][:5])
 
 def dashboard_data():
     today = date.today()
@@ -418,6 +474,15 @@ def dashboard_data():
     def diagnosis_item(d):
         return {'label': d['client'], 'detail': d['status'], 'url': url_for('edit_diagnostic', diagnostic_id=d['id'])}
     active_rentals = [p for p in projects if p['model']=='aluguel' and p['delivered'] and p['status']!='cancelado']
+    all_costs = db().execute('SELECT * FROM project_costs WHERE deleted=0').fetchall()
+    pays = db().execute('SELECT c.project_id, pay.paid_on, pay.principal_cents+pay.interest_cents amount FROM active_payments pay JOIN charges c ON c.id=pay.charge_id').fetchall()
+    summaries = {}
+    for p in projects:
+        monthly = p['effective_monthly'] if p['model'] == 'aluguel' and p['delivered'] and p['status'] != 'cancelado' else 0
+        summaries[p['id']] = project_summary([c for c in all_costs if c['project_id'] == p['id']], [(date.fromisoformat(x['paid_on']), x['amount']) for x in pays if x['project_id'] == p['id']], monthly, today)
+    def profit_item(p):
+        sm = summaries[p['id']]
+        return {'label': p['client'] + ' · ' + p['name'], 'detail': 'lucro ' + app.jinja_env.filters['brl'](sm['profit']) + (' · margem ' + str(sm['margin']) + '%' if sm['margin'] is not None else ''), 'url': url_for('project', project_id=p['id']) + '#custos'}
     entry_paid = [p for p in projects if p['entry_cents'] > 0 and p['entry_paid'] >= p['entry_cents']]
     upcoming = [c for c in open_charges if now <= c['due'] <= cutoff]
     overdue = [c for c in open_charges if c['due'] < now]
@@ -444,6 +509,8 @@ def dashboard_data():
         'renovacoes-dominio': ('Renovações de domínio próximas ou atrasadas', [project_item(p) | {'detail': p['domain_name'] + ' · renovação: ' + p['domain_renewal'] + (' · atrasada' if p['domain_renewal'] < now else ' · próxima')} for p in sorted(projects, key=lambda p: p['domain_renewal'] or '9999-12-31') if p['domain_name'] and p['domain_renewal'] and p['domain_renewal']<=cutoff and p['status']!='cancelado']),
         'renovacoes-hospedagem': ('Renovações de hospedagem próximas ou atrasadas', [project_item(p) | {'detail': p['hosting_provider'] + ' · renovação: ' + p['hosting_renewal'] + (' · atrasada' if p['hosting_renewal'] < now else ' · próxima')} for p in sorted(projects, key=lambda p: p['hosting_renewal'] or '9999-12-31') if p['hosting_provider'] and p['hosting_renewal'] and p['hosting_renewal']<=cutoff and p['status']!='cancelado']),
         'contratos': ('Contratos enviados ou aguardando assinatura', [{'label': c['client'] + ' · ' + c['project'], 'detail': c['status'] + ' · versão ' + str(c['version']), 'url': url_for('contract_detail', contract_id=c['id'])} for c in contracts]),
+        'prejuizo': ('Projetos no prejuízo ou com margem baixa', [profit_item(p) for p in projects if p['status'] != 'cancelado' and summaries[p['id']]['spent'] and (summaries[p['id']]['profit'] < 0 or (summaries[p['id']]['margin'] is not None and summaries[p['id']]['margin'] < 20))]),
+        'custo-maior': ('Custo mensal maior que a mensalidade', [profit_item(p) | {'detail': 'custo ' + app.jinja_env.filters['brl'](summaries[p['id']]['monthly_cost']) + '/mês · mensalidade ' + app.jinja_env.filters['brl'](summaries[p['id']]['monthly_revenue'])} for p in projects if p['status'] != 'cancelado' and summaries[p['id']]['monthly_cost'] > summaries[p['id']]['monthly_revenue']]),
         'cancelamentos': ('Cancelamentos em aberto', [{'label': c['project'], 'detail': c['status'] + ' · data desejada: ' + c['desired_date'], 'url': url_for('cancellation', project_id=c['project_id'])} for c in cancellations]),
     }
     revenue_months = []
@@ -452,7 +519,7 @@ def dashboard_data():
         month_end = installment_day(month_start, 1) - timedelta(days=1)
         total = db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM active_payments WHERE paid_on>=? AND paid_on<=?', (month_start.isoformat(), month_end.isoformat())).fetchone()[0]
         revenue_months.append({'label': month_start.strftime('%m/%Y'), 'start': month_start.isoformat(), 'end': month_end.isoformat(), 'amount': total})
-    return {'groups': groups, 'today': now, 'advance': advance, 'start': start.isoformat(), 'end': end.isoformat(), 'predicted': sum(c['amount_cents'] for c in charges if start.isoformat() <= c['due'] <= end.isoformat()), 'received': received, 'pending': sum(c['balance'] for c in open_charges), 'rental_monthly': sum(p['effective_monthly'] for p in active_rentals), 'payments': payments, 'revenue_months': revenue_months, 'revenue_max': max([m['amount'] for m in revenue_months] + [1])}
+    return {'projects': projects, 'summaries': summaries, 'all_costs': all_costs, 'clients_count': len(clients), 'groups': groups, 'today': now, 'advance': advance, 'start': start.isoformat(), 'end': end.isoformat(), 'predicted': sum(c['amount_cents'] for c in charges if start.isoformat() <= c['due'] <= end.isoformat()), 'received': received, 'pending': sum(c['balance'] for c in open_charges), 'overdue_total': sum(c['balance'] for c in overdue), 'rental_monthly': sum(p['effective_monthly'] for p in active_rentals), 'payments': payments, 'revenue_months': revenue_months, 'revenue_max': max([m['amount'] for m in revenue_months] + [1])}
 
 @app.get('/painel/<group>')
 def dashboard_list(group):
@@ -460,6 +527,42 @@ def dashboard_list(group):
     if group not in groups: abort(404)
     title, items = groups[group]
     return render_template('dashboard_list.html', title=title, items=items)
+
+@app.context_processor
+def nav_counts():
+    """Pendências mostradas no menu lateral (somente para quem está logado)."""
+    if not g.get('user'): return {}
+    today = date.today().isoformat()
+    overdue = db().execute("SELECT count(*) FROM charges c WHERE c.cancelled=0 AND c.due<? AND c.amount_cents>coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0)", (today,)).fetchone()[0]
+    diagnostics = db().execute("SELECT count(*) FROM diagnostics WHERE status IN ('pendente','em análise')").fetchone()[0]
+    return {'nav_counts': {'atrasadas': overdue, 'diagnosticos': diagnostics}}
+
+@app.get('/buscar')
+def search():
+    q = request.args.get('q', '').strip()
+    if len(q) > 200: abort(400, 'Busca muito longa')
+    results = {}
+    if q:
+        like = '%' + q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+        def find(sql, columns, args=()):
+            cond = ' OR '.join("coalesce(" + col + ",'') LIKE ? ESCAPE '\\'" for col in columns)
+            return db().execute(sql.format(cond=cond), (*args, *[like] * len(columns))).fetchall()
+        results = {
+            'Clientes': [{'label': r['name'], 'detail': ' · '.join(x for x in (r['company'], r['email'], r['whatsapp']) if x), 'url': url_for('edit_client', client_id=r['id'])}
+                         for r in find('SELECT * FROM clients WHERE {cond} ORDER BY name LIMIT 20', ('name', 'company', 'email', 'whatsapp', 'phone', 'document'))],
+            'Projetos': [{'label': r['name'], 'detail': r['client'] + ' · ' + r['status'], 'url': url_for('project', project_id=r['id'])}
+                         for r in find('SELECT p.*, cl.name client FROM projects p JOIN clients cl ON cl.id=p.client_id WHERE {cond} ORDER BY p.name LIMIT 20', ('p.name', 'p.kind', 'p.domain_name', 'cl.name'))],
+            'Cobranças': [{'label': r['client'] + ' · ' + r['project'] + ' · ' + r['kind'], 'detail': 'vencimento ' + r['due'] + ' · ' + app.jinja_env.filters['brl'](r['amount_cents']) + (' · cancelada' if r['cancelled'] else ''), 'url': url_for('charge', charge_id=r['id'])}
+                          for r in find('SELECT c.*, p.name project, cl.name client FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE {cond} ORDER BY c.due DESC LIMIT 20', ('p.name', 'cl.name', 'c.kind', 'c.due'))],
+            'Contratos': [{'label': r['client'] + ' · ' + r['project'] + ' · versão ' + str(r['version']), 'detail': r['status'], 'url': url_for('contract_detail', contract_id=r['id'])}
+                          for r in find('SELECT k.*, p.name project, cl.name client FROM contracts k JOIN projects p ON p.id=k.project_id JOIN clients cl ON cl.id=p.client_id WHERE {cond} ORDER BY k.id DESC LIMIT 20', ('p.name', 'cl.name', 'k.status'))],
+        }
+    return render_template('search.html', q=q, results=results, total=sum(len(v) for v in results.values()))
+
+@app.get('/configuracoes')
+@admin_required
+def settings():
+    return redirect(url_for('company_settings'))
 
 @app.route('/clientes', methods=['GET','POST'])
 def clients():
@@ -790,7 +893,91 @@ def project(project_id):
     for key in ('site', 'repo'):
         try: safe_links[key] = checked_url(p[key] or '')
         except HTTPException: safe_links[key] = ''
-    return render_template('project.html', p=p, safe_links=safe_links, stages=db().execute('SELECT * FROM stages WHERE project_id=?', (project_id,)).fetchall(), charges=db().execute('SELECT c.*,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c WHERE project_id=? ORDER BY due', (project_id,)).fetchall(), contracts=db().execute('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC', (project_id,)).fetchall(), today=date.today().isoformat())
+    costs = project_costs(project_id)
+    summary = summarize_project(p, costs)
+    return render_template('project.html', p=p, safe_links=safe_links, costs=costs, summary=summary, cost_history=change_history('custo do projeto', project_id), cost_categories=COST_CATEGORIES, stages=db().execute('SELECT * FROM stages WHERE project_id=?', (project_id,)).fetchall(), charges=db().execute('SELECT c.*,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c WHERE project_id=? ORDER BY due', (project_id,)).fetchall(), contracts=db().execute('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC', (project_id,)).fetchall(), today=date.today().isoformat())
+
+COST_CATEGORIES = {'criação': ['Template ou tema', 'Plugins e licenças', 'Freelancer', 'Banco de imagens', 'Horas terceirizadas', 'Outros'],
+                   'manutenção': ['Hospedagem', 'Domínio', 'E-mail', 'APIs', 'Ferramentas SaaS', 'Suporte', 'Outros']}
+COST_FIELDS = ('kind', 'description', 'category', 'amount_cents', 'period', 'start_on', 'end_on', 'notes')
+
+def project_costs(project_id):
+    return db().execute('SELECT * FROM project_costs WHERE project_id=? AND deleted=0 ORDER BY kind, start_on, id', (project_id,)).fetchall()
+
+def project_payments(project_id):
+    rows = db().execute('SELECT pay.paid_on, pay.principal_cents+pay.interest_cents amount FROM active_payments pay JOIN charges c ON c.id=pay.charge_id WHERE c.project_id=?', (project_id,)).fetchall()
+    return [(date.fromisoformat(r['paid_on']), r['amount']) for r in rows]
+
+def summarize_project(p, costs, today=None):
+    """Resumo realizado (finance.project_summary) + previsto pelas cobranças não canceladas."""
+    today = today or date.today()
+    monthly = p['effective_monthly'] if p['model'] == 'aluguel' and p['delivered'] and p['status'] != 'cancelado' else 0
+    summary = project_summary(costs, project_payments(p['id']), monthly, today)
+    charges = db().execute('SELECT amount_cents, due FROM charges WHERE project_id=? AND cancelled=0', (p['id'],)).fetchall()
+    summary['forecast_revenue'] = sum(c['amount_cents'] for c in charges)
+    last_due = max([date.fromisoformat(c['due']) for c in charges] + [today])
+    first = min([date.fromisoformat(c['start_on']) for c in costs] + [today])
+    summary['forecast_costs'] = costs_between(costs, first, last_due)
+    summary['forecast_profit'] = summary['forecast_revenue'] - summary['forecast_costs']
+    summary['forecast_until'] = last_due.isoformat()
+    return summary
+
+def cost_values(form):
+    kind = form.get('kind', '')
+    if kind not in COST_CATEGORIES: abort(400, 'Tipo de custo inválido')
+    period = 'único' if kind == 'criação' else form.get('period', '')
+    if period not in ('único', 'mensal', 'anual') or (kind == 'manutenção' and period == 'único'): abort(400, 'Periodicidade inválida')
+    description = form.get('description', '').strip()
+    if not description or len(description) > 200: abort(400, 'Descrição obrigatória (até 200 caracteres)')
+    category = form.get('category', '').strip()[:80]
+    start_on = iso(form.get('start_on', ''))
+    end_on = iso(form['end_on']) if kind == 'manutenção' and form.get('end_on') else None
+    if end_on and end_on < start_on: abort(400, 'O fim deve ser igual ou posterior ao início')
+    notes = form.get('notes', '').strip()
+    if len(notes) > 2000: abort(400, 'Observação muito longa')
+    return {'kind': kind, 'description': description, 'category': category, 'amount_cents': cents(form.get('amount', '')),
+            'period': period, 'start_on': start_on, 'end_on': end_on, 'notes': notes}
+
+def required_reason():
+    reason = request.form.get('reason', '').strip()
+    if not reason or len(reason) > 2000: abort(400, 'Motivo obrigatório')
+    return reason
+
+def cost_audit(project_id, reason, before, after):
+    audit('custo do projeto', json.dumps({'id': project_id, 'usuario_id': g.user['id'], 'motivo': reason, 'anterior': before, 'novo': after}, ensure_ascii=False))
+
+@app.post('/projetos/<int:project_id>/custos')
+def add_cost(project_id):
+    row('SELECT id FROM projects WHERE id=?', (project_id,))
+    values, reason = cost_values(request.form), required_reason()
+    cur = db().execute('INSERT INTO project_costs(project_id,kind,description,category,amount_cents,period,start_on,end_on,notes) VALUES (?,?,?,?,?,?,?,?,?)', (project_id, *[values[k] for k in COST_FIELDS]))
+    cost_audit(project_id, reason, {}, {'custo': cur.lastrowid, **values})
+    db().commit()
+    flash('Custo registrado.')
+    return redirect(url_for('project', project_id=project_id) + '#custos')
+
+@app.post('/custos/<int:cost_id>/editar')
+def edit_cost(cost_id):
+    item = row('SELECT * FROM project_costs WHERE id=? AND deleted=0', (cost_id,))
+    values, reason = cost_values(request.form), required_reason()
+    changes = {k: v for k, v in values.items() if item[k] != v}
+    if changes:
+        db().execute('UPDATE project_costs SET ' + ','.join(k + '=?' for k in changes) + ' WHERE id=?', (*changes.values(), cost_id))
+        cost_audit(item['project_id'], reason, {'custo': cost_id, **{k: item[k] for k in changes}}, {'custo': cost_id, **changes})
+        db().commit()
+        flash('Custo atualizado.')
+    return redirect(url_for('project', project_id=item['project_id']) + '#custos')
+
+@app.post('/custos/<int:cost_id>/excluir')
+def delete_cost(cost_id):
+    item = row('SELECT * FROM project_costs WHERE id=? AND deleted=0', (cost_id,))
+    reason = required_reason()
+    if request.form.get('confirm') != 'sim': abort(400, 'Confirme a exclusão')
+    db().execute('UPDATE project_costs SET deleted=1 WHERE id=?', (cost_id,))
+    cost_audit(item['project_id'], reason, {'custo': cost_id, 'situação': 'ativo', **{k: item[k] for k in COST_FIELDS}}, {'custo': cost_id, 'situação': 'excluído'})
+    db().commit()
+    flash('Custo excluído (o registro fica no histórico).')
+    return redirect(url_for('project', project_id=item['project_id']) + '#custos')
 
 def financial_change(project_id, action, reason, before, after):
     db().execute('INSERT INTO project_financial_changes(project_id,action,reason,user_id,before_json,after_json) VALUES (?,?,?,?,?,?)', (project_id,action,reason,g.user['id'],json.dumps(before,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
@@ -1304,7 +1491,22 @@ def financial_report(filters):
         payment_where.append('pay.method=?')
         payment_args.append(filters['method'])
     payments = db().execute('SELECT pay.paid_on,pay.method,pay.principal_cents,pay.interest_cents,cl.name client,p.name project,c.kind FROM active_payments pay JOIN charges c ON c.id=pay.charge_id JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(payment_where) + ' ORDER BY pay.paid_on,pay.id', payment_args).fetchall()
-    return {'charges': charges, 'payments': payments,
+    # Custos: filtrados por cliente/projeto/plano/modelo/situação do projeto; sem relação com forma ou situação da cobrança.
+    cost_where, cost_args = report_project_conditions(filters)
+    if filters['client_id']:
+        cost_where.append('p.client_id=?'); cost_args.append(filters['client_id'])
+    cost_rows = db().execute('SELECT pc.*, p.name project, cl.name client FROM project_costs pc JOIN projects p ON p.id=pc.project_id JOIN clients cl ON cl.id=p.client_id WHERE pc.deleted=0 AND ' + (' AND '.join(cost_where) or '1=1') + ' ORDER BY cl.name, p.name, pc.start_on', cost_args).fetchall()
+    first = date.fromisoformat(filters['start']) if filters['start'] else min([date.fromisoformat(c['start_on']) for c in cost_rows] + [date.today()])
+    last = date.fromisoformat(filters['end']) if filters['end'] else date.today()
+    by_project = {}
+    for c in cost_rows:
+        item = by_project.setdefault(c['project_id'], {'client': c['client'], 'project': c['project'], 'creation': 0, 'maintenance': 0})
+        item['creation' if c['kind'] == 'criação' else 'maintenance'] += costs_between([c], first, last)
+    costs_total = sum(i['creation'] + i['maintenance'] for i in by_project.values())
+    received = sum(p['principal_cents']+p['interest_cents'] for p in payments)
+    comparable = not filters['method'] and not filters['charge_status']
+    return {'charges': charges, 'payments': payments, 'costs': list(by_project.values()), 'costs_total': costs_total,
+            'cost_period': (first.isoformat(), last.isoformat()), 'profit': received - costs_total if comparable else None,
             'forecast': sum(c['amount_cents'] for c in charges if not c['cancelled']) if not filters['method'] else None,
             'pending': sum(max(0, c['amount_cents']-c['paid']) for c in charges if not c['cancelled']) if not filters['method'] else None,
             'received': sum(p['principal_cents']+p['interest_cents'] for p in payments)}
@@ -1332,9 +1534,14 @@ def reports_csv():
     write(['Previsto', data['forecast'] if data['forecast'] is not None else 'não aplicável'])
     write(['Recebido', data['received']])
     write(['Pendente', data['pending'] if data['pending'] is not None else 'não aplicável'])
+    write(['Custos', data['costs_total'], 'de', data['cost_period'][0], 'a', data['cost_period'][1]])
+    write(['Lucro', data['profit'] if data['profit'] is not None else 'não aplicável (filtro por forma ou situação da cobrança)'])
     write(['Cobranças: cliente', 'projeto', 'tipo', 'vencimento', 'previsto_centavos', 'principal_pago_total_centavos', 'pendente_centavos', 'situação atual'])
     for c in data['charges']:
         write([c['client'], c['project'], c['kind'], c['due'], c['amount_cents'], c['paid'], 0 if c['cancelled'] else max(0, c['amount_cents']-c['paid']), c['charge_status']])
+    write(['Custos: cliente', 'projeto', 'criação_centavos', 'manutenção_centavos', 'total_centavos'])
+    for c in data['costs']:
+        write([c['client'], c['project'], c['creation'], c['maintenance'], c['creation'] + c['maintenance']])
     write(['Recebimentos: cliente', 'projeto', 'tipo', 'data', 'forma', 'principal_centavos', 'juros_centavos'])
     for p in data['payments']:
         write([p['client'], p['project'], p['kind'], p['paid_on'], p['method'], p['principal_cents'], p['interest_cents']])
@@ -1358,6 +1565,10 @@ def reports_pdf():
     for c in data['charges']:
         elements.append(text(f"{c['client']} · {c['project']} · {c['kind']} · {c['due']} · {c['charge_status']} · valor {money_text(c['amount_cents'])} · pago {money_text(c['paid'])} · pendente {money_text(0 if c['cancelled'] else max(0,c['amount_cents']-c['paid']))}"))
     if not data['charges']: elements.append(text('Nenhuma cobrança selecionada ou valores não aplicáveis ao filtro de forma.'))
+    elements.append(Paragraph('Custos e lucro', styles['Heading2']))
+    elements.append(text('Custos de ' + data['cost_period'][0] + ' a ' + data['cost_period'][1] + ': ' + money_text(data['costs_total']) + ' | Lucro (recebido − custos): ' + money_text(data['profit'])))
+    for c in data['costs']:
+        elements.append(text(f"{c['client']} · {c['project']} · criação {money_text(c['creation'])} · manutenção {money_text(c['maintenance'])}"))
     elements.append(Paragraph('Recebimentos', styles['Heading2']))
     for p in data['payments']:
         elements.append(text(f"{p['client']} · {p['project']} · {p['kind']} · {p['paid_on']} · {p['method']} · principal {money_text(p['principal_cents'])} · juros {money_text(p['interest_cents'])}"))

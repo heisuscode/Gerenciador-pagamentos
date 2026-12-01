@@ -1,6 +1,6 @@
-# HeisusCode Gestão — versão inicial local
+# HeisusCode Gestão
 
-Aplicação local em Flask e SQLite. A versão entregue é parcial e **não está pronta para produção nem publicação**. Use somente dados de teste até revisão de segurança, backups e funcionalidades pendentes.
+Sistema interno da Heisus Code para clientes, diagnósticos, projetos, cobranças, contratos, custos e lucro, em Flask e SQLite, executado localmente. O servidor embutido escuta só em `127.0.0.1`; para expor na rede são necessários servidor WSGI apropriado, HTTPS, backups testados e revisão de segurança.
 
 ## Iniciar
 
@@ -35,7 +35,7 @@ Informe o e-mail, confirme digitando `REDEFINIR` e digite a nova senha duas veze
 
 ## Implementado
 
-Autenticação local com senha em hash, sessão, proteção CSRF e rotas protegidas; cadastro e busca de clientes; registro de diagnósticos; projetos e cinco etapas; planos de referência editáveis; registro e encerramento manual de cancelamentos; entrada editável com padrão de 50%; pagamento parcial; entrega gera restante e 12 mensalidades para aluguel; cálculo de juros simples sobre saldos por período, com registro opcional de juros efetivamente recebidos; versões de minuta e PDF; links externos para assinatura e validação; CSV de cobranças. Valores são armazenados em centavos. Sem envio automático. As migrações versionadas `001`–`012` de `migrations/` são aplicadas uma vez na inicialização; faça backup antes de atualizar.
+Autenticação local com senha em hash, sessão, proteção CSRF e rotas protegidas; cadastro e busca de clientes; registro de diagnósticos; projetos e cinco etapas; planos de referência editáveis; registro e encerramento manual de cancelamentos; entrada editável com padrão de 50%; pagamento parcial; entrega gera restante e 12 mensalidades para aluguel; cálculo de juros simples sobre saldos por período, com registro opcional de juros efetivamente recebidos; versões de minuta e PDF; links externos para assinatura e validação; CSV de cobranças. Valores são armazenados em centavos. Sem envio automático. As migrações versionadas `001`–`013` de `migrations/` são aplicadas uma vez na inicialização; faça backup antes de atualizar.
 
 O relatório financeiro oferece filtros por período, cliente, projeto e forma de pagamento, além de exportações CSV e PDF. O período seleciona cobranças pelo vencimento e recebimentos pela data de pagamento: são conjuntos diferentes e seus totais não precisam conciliar entre si. Previsto é o principal das cobranças não canceladas selecionadas; pendente é seu saldo atual após todos os pagamentos de principal, inclusive fora do período. Recebido inclui principal e juros recebidos no período, inclusive pagamentos de cobranças posteriormente canceladas. Juros sugeridos não integram previsto ou pendente. Com filtro de forma, apenas os recebimentos são apresentados: previsto e pendente ficam indisponíveis porque a forma pertence ao pagamento, não à cobrança. CSV apresenta valores em centavos e protege células de texto contra fórmulas.
 
@@ -55,6 +55,27 @@ Administradores podem cadastrar projetos existentes com estado e data de entrega
 
 O cadastro de clientes inclui WhatsApp, endereço, Instagram, site atual, área de atuação, situação e data de cadastro, com busca por texto e situação (com escape de curingas) e ficha exibindo projetos, diagnósticos, cobranças, contratos e histórico de edições (com fallback para registros anteriores). Os diagnósticos registram responsável, WhatsApp, Instagram ou site analisado, datas com validação cronológica, busca e filtros por situação e realização, além de histórico de edições. Links informados nesses cadastros exigem formato `http://` ou `https://` sem credenciais ou espaços, e a página de WhatsApp do cliente apenas prepara o link `wa.me` com mensagem editável para envio manual pelo usuário, sem envio automático.
 
+## Custos e lucro
+
+Cada projeto tem a aba **Custos e lucro**. Lance:
+
+- **Custos de criação** — gastos únicos (template, plugins, freelancer, imagens, horas terceirizadas), com data, categoria, valor e observação.
+- **Custos de manutenção** — recorrentes (hospedagem, domínio, e-mail, APIs, ferramentas, suporte), mensais ou anuais, com início e fim opcional. Custos anuais entram como 1/12 por mês.
+
+Incluir, editar e excluir exige motivo e fica no histórico; a exclusão é lógica (o registro permanece no banco). A aba mostra custo de criação, custo mensal atual, receita recebida, mensalidade, **lucro até hoje** (recebido − criação − manutenção acumulada), **lucro mensal** (mensalidade − custo mensal), margem e **payback** (mês em que o projeto se pagou, ou previsão pelo lucro mensal). Previsto (cobranças não canceladas) e realizado (recebido de fato, sem estornos) aparecem separados; o lucro sempre usa o realizado. A manutenção conta cada mês civil em que o custo está ativo.
+
+O **Painel** é um dashboard financeiro com filtro de período (mês atual, 3, 6 ou 12 meses, ano ou personalizado): faturamento, lucro, margem, custos, receita recorrente (MRR), custo mensal de manutenção, a receber e atrasado, com variação em relação ao período anterior de mesmo tamanho; gráficos de receita × custos × lucro e MRR dos últimos 12 meses, receita por cliente e por forma de pagamento; ranking de projetos mais lucrativos e alertas de prejuízo ou de custo mensal acima da mensalidade. O MRR histórico usa a situação atual dos projetos. O relatório financeiro e suas exportações CSV/PDF incluem custos por projeto e lucro (indisponível com filtro por forma ou situação da cobrança).
+
+A busca no topo (atalho `Ctrl+K` ou `/`) encontra clientes, projetos, cobranças e contratos. Configurações de Empresa, Usuários, Juros e Alertas ficam numa única área com abas.
+
+### Atualizar um banco existente
+
+A migração `013_project_costs` cria a tabela `project_costs` e é aplicada automaticamente na próxima inicialização, sem alterar dados existentes. **Antes de atualizar, pare o aplicativo e copie o arquivo do banco** (por padrão `instance/gestao.sqlite3`, ou o caminho em `HEISUS_DB`), por exemplo:
+
+```powershell
+Copy-Item instance\gestao.sqlite3 instance\gestao-backup-$(Get-Date -Format yyyyMMdd-HHmm).sqlite3
+```
+
 ## Limitações e trabalho pendente
 
 - Não há recuperação de senha por e-mail, segundo fator ou auditoria de segurança completa. Não implantar na internet.
@@ -65,7 +86,7 @@ O cadastro de clientes inclui WhatsApp, endereço, Instagram, site atual, área 
 - Planos podem ser vinculados a projetos novos ou existentes; o projeto captura nome, preços de referência, prazo e serviços, e a minuta utiliza essa captura e os valores individuais. Investimento e entrada só podem ser corrigidos antes de pagamentos, entrega ou cancelamento; há reprogramação de mensalidades futuras sob as restrições descritas acima. Os relatórios não reconstroem estados históricos nem vinculam diagnósticos diretamente a projetos. Configurações completas, logo, tema claro, notificações e anexos gerais (inclusive upload de anexos em diagnósticos) não estão implementados. No WhatsApp, links editáveis de cliente e cobrança são preparados para abertura manual, inclusive nos alertas, sem envio automático. Instagram, site atual e link analisado exigem URL completa (`http://`/`https://`) e não verificam existência externa nem validam CPF/CNPJ matematicamente. Não há integração com formulário do site, GOV.BR ou e-mail.
 - Datas aparecem no formato ISO e usam a data local do servidor, não fuso configurado. Falta verificação visual responsiva e de acessibilidade. Há funcionalidades e campos das seções 1–20 ainda ausentes.
 - O painel usa estados registrados manualmente; o status do projeto não muda automaticamente após pagamentos ou etapas. Alertas de renovação dependem de datas informadas manualmente. A soma de aluguéis ativos é uma estimativa baseada nos projetos entregues e não cancelados, sem calendário automático de renovação de cobranças.
-- Sem roteiro de deploy nem dados demonstrativos no modo padrão; uso em Vercel não é compatível com persistência real deste SQLite local. Para prévia visual efêmera na Vercel, defina `HEISUS_DEMO_PREVIEW=1`, `HEISUS_HTTPS=1` e `HEISUS_SECRET` (>= 32 caracteres) nas variáveis do projeto: o aplicativo usa `/tmp/heisus_demo.sqlite3` com dados fictícios temporários e aviso explícito na tela. Proteja e faça backup do banco local com mecanismo apropriado, incluindo dados pessoais.
+- Sem roteiro de deploy; a persistência depende do arquivo SQLite local. Proteja e faça backup do banco com mecanismo apropriado, pois ele contém dados pessoais e financeiros.
 
 
 Cobranças em aberto oferecem preparo de mensagem editável para WhatsApp, inclusive nos alertas. O saldo informado é apenas principal; juros são revisados manualmente. O link não envia mensagens. Administradores podem cancelar explicitamente cobranças sem pagamentos de projetos cancelados, com confirmação e motivo auditado; qualquer pagamento, mesmo estornado, exige tratamento manual. A cobrança permanece no histórico e não integra valores pendentes.

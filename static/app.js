@@ -1,0 +1,110 @@
+// Abas: qualquer [data-tabs] vira barra de abas a partir dos filhos [data-tab="Rótulo"].
+// Sem JS, todo o conteúdo continua visível. A aba aberta é lembrada por página (sessionStorage)
+// e pode ser escolhida pelo #id na URL. Setas ←/→ trocam de aba.
+document.querySelectorAll('[data-tabs]').forEach((box, i) => {
+  const panes = [...box.children].filter(el => el.dataset.tab);
+  const bar = document.createElement('div');
+  bar.className = 'tabbar';
+  bar.setAttribute('role', 'tablist');
+  const key = 'tab:' + location.pathname + ':' + i;
+  const show = (n, focus) => {
+    panes.forEach((p, j) => {
+      p.hidden = j !== n;
+      bar.children[j].setAttribute('aria-selected', j === n);
+      bar.children[j].tabIndex = j === n ? 0 : -1;
+    });
+    if (focus) bar.children[n].focus();
+    sessionStorage.setItem(key, n);
+  };
+  panes.forEach((p, j) => {
+    p.id ||= 'aba-' + i + '-' + j;
+    p.setAttribute('role', 'tabpanel');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tab';
+    b.id = 'tab-' + p.id;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-controls', p.id);
+    p.setAttribute('aria-labelledby', b.id);
+    b.textContent = p.dataset.tab;
+    if (p.dataset.count) {
+      const c = document.createElement('span');
+      c.className = 'count' + (p.dataset.hot && +p.dataset.count ? ' hot' : '');
+      c.textContent = p.dataset.count;
+      b.append(c);
+    }
+    b.addEventListener('click', () => show(j));
+    b.addEventListener('keydown', e => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (step) show((j + step + panes.length) % panes.length, true);
+    });
+    bar.append(b);
+  });
+  box.prepend(bar);
+  const pick = () => {
+    const h = panes.findIndex(p => '#' + p.id === location.hash);
+    if (h >= 0) return h;
+    const saved = +sessionStorage.getItem(key) || 0;
+    return saved < panes.length ? saved : 0;
+  };
+  show(pick());
+  addEventListener('hashchange', () => show(pick()));
+});
+
+// Fechar alertas e o menu "+ Novo" ao clicar fora.
+document.addEventListener('click', e => {
+  if (e.target.matches('.alert .close')) e.target.closest('.alert').remove();
+  document.querySelectorAll('.new-menu[open]').forEach(m => { if (!m.contains(e.target)) m.open = false; });
+});
+
+// Atalhos: Ctrl+K ou "/" focam a busca; Esc fecha o menu.
+document.addEventListener('keydown', e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) {
+    e.preventDefault();
+    document.getElementById('busca')?.focus();
+  }
+  if (e.key === 'Escape') document.querySelectorAll('.new-menu[open]').forEach(m => (m.open = false));
+});
+
+// Ordenação: clique no cabeçalho de qualquer <table class="sortable">.
+document.querySelectorAll('table.sortable').forEach(table => {
+  const head = table.tHead ? table.tHead.rows[0] : table.rows[0];
+  [...head.cells].forEach((th, col) => {
+    th.dataset.sort = '';
+    th.tabIndex = 0;
+    const sort = () => {
+      const asc = th.getAttribute('aria-sort') !== 'ascending';
+      [...head.cells].forEach(c => c.removeAttribute('aria-sort'));
+      th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
+      const body = table.tBodies[0];
+      const rows = [...body.rows].filter(r => r !== head && r.cells.length === head.cells.length);
+      const val = r => {
+        const t = r.cells[col].textContent.trim();
+        const n = t.replace(/[R$\s.]/g, '').replace(',', '.');
+        return /^-?\d+(\.\d+)?%?$/.test(n) ? parseFloat(n) : t.toLowerCase();
+      };
+      rows.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * (asc ? 1 : -1));
+      rows.forEach(r => body.append(r));
+    };
+    th.addEventListener('click', sort);
+    th.addEventListener('keydown', e => { if (e.key === 'Enter') sort(); });
+  });
+});
+
+// Filtros rápidos: botões .chip[data-filter] filtram as linhas [data-tags] da tabela indicada em data-target.
+document.querySelectorAll('[data-chips]').forEach(group => {
+  const table = document.getElementById(group.dataset.chips);
+  const chips = [...group.querySelectorAll('.chip')];
+  chips.forEach(chip => chip.addEventListener('click', () => {
+    chips.forEach(c => c.setAttribute('aria-pressed', c === chip));
+    const f = chip.dataset.filter;
+    let shown = 0;
+    table.querySelectorAll('tr[data-tags]').forEach(r => {
+      r.hidden = f && !r.dataset.tags.split(' ').includes(f);
+      if (!r.hidden) shown++;
+    });
+    const empty = table.querySelector('.filter-empty');
+    if (empty) empty.hidden = shown > 0;
+  }));
+});
