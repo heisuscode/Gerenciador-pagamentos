@@ -14,7 +14,7 @@ from calendar import monthrange
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from reportlab.lib.pagesizes import A4
@@ -78,6 +78,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('010_project_hosting',)).fetchone():
         migration = (ROOT / 'migrations' / '010_project_hosting.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('010_project_hosting');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('011_clients_diagnostics',)).fetchone():
+        migration = (ROOT / 'migrations' / '011_clients_diagnostics.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('011_clients_diagnostics');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -383,49 +386,144 @@ def dashboard_list(group):
 @app.route('/clientes', methods=['GET','POST'])
 def clients():
     if request.method == 'POST':
-        name = request.form.get('name','').strip()
-        if not name: abort(400, 'Nome obrigatório')
-        db().execute('INSERT INTO clients(name,company,document,phone,email,notes) VALUES (?,?,?,?,?,?)', tuple([name] + [request.form.get(k,'').strip() for k in ('company','document','phone','email','notes')]))
-        audit('cliente criado', name); db().commit()
+        fields = client_values(request.form)
+        cur = db().execute('INSERT INTO clients(name,company,document,phone,email,notes,whatsapp,address,instagram,website,business_area) VALUES (:name,:company,:document,:phone,:email,:notes,:whatsapp,:address,:instagram,:website,:business_area)', fields)
+        audit('cliente criado', json.dumps({'id': cur.lastrowid, 'usuario_id': g.user['id']}, ensure_ascii=False)); db().commit()
         return redirect(url_for('clients'))
-    q = '%' + request.args.get('q','').strip() + '%'
-    rows = db().execute('SELECT * FROM clients WHERE name LIKE ? OR company LIKE ? OR phone LIKE ? OR document LIKE ? ORDER BY name', (q,q,q,q)).fetchall()
+    search = request.args.get('q','').strip()
+    status = request.args.get('status','').strip()
+    if len(search) > 200: abort(400, 'Busca muito longa')
+    if status not in ('', 'ativo', 'inativo'): abort(400, 'Situação inválida')
+    where_parts, args = [], []
+    if search:
+        q = '%' + search.replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
+        columns = ('name','company','phone','whatsapp','document','email','instagram','website','business_area')
+        where_parts.append('(' + ' OR '.join("coalesce(" + col + ",'') LIKE ? ESCAPE '\\'" for col in columns) + ')')
+        args.extend([q] * len(columns))
+    if status:
+        where_parts.append('active=?')
+        args.append(1 if status == 'ativo' else 0)
+    rows = db().execute('SELECT * FROM clients WHERE ' + (' AND '.join(where_parts) or '1=1') + ' ORDER BY name', args).fetchall()
     return render_template('clients.html', rows=rows)
+
+def checked_phone(value):
+    value = value.strip()
+    if not value: return ''
+    if len(value) > 40 or any(ch not in '0123456789+()- ./' for ch in value): abort(400, 'WhatsApp inválido')
+    if '+' in value and (value.count('+') > 1 or not value.startswith('+')): abort(400, 'WhatsApp inválido')
+    digits = ''.join(ch for ch in value if ch in '0123456789')
+    if not 10 <= len(digits) <= 15: abort(400, 'WhatsApp inválido')
+    return value
+
+def client_values(form, previous=None):
+    fields = {}
+    for key in ('name','company','document','phone','email','notes','whatsapp','address','instagram','website','business_area'):
+        fields[key] = form.get(key, (previous[key] or '') if previous else '').strip()
+    if not fields['name'] or len(fields['name']) > 200: abort(400, 'Nome obrigatório')
+    for key in ('company','document','phone','email','business_area'):
+        if len(fields[key]) > 254: abort(400, 'Campo muito longo')
+    if len(fields['address']) > 1000 or len(fields['notes']) > 10000: abort(400, 'Campo muito longo')
+    if fields['email'] and (len(fields['email']) > 254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', fields['email'])): abort(400, 'E-mail inválido')
+    fields['whatsapp'] = checked_phone(fields['whatsapp'])
+    fields['instagram'] = checked_url(fields['instagram'])
+    fields['website'] = checked_url(fields['website'])
+    return fields
 
 @app.route('/clientes/<int:client_id>/editar', methods=['GET', 'POST'])
 def edit_client(client_id):
+    if request.method == 'POST': db().execute('BEGIN IMMEDIATE')
     client = row('SELECT * FROM clients WHERE id=?', (client_id,))
     if request.method == 'POST':
-        name = request.form.get('name', '').strip()
         reason = request.form.get('reason', '').strip()
-        if not name or not reason:
+        fields = client_values(request.form, client)
+        if not reason or len(reason) > 2000:
             abort(400, 'Nome e motivo são obrigatórios')
-        fields = [request.form.get(k, '').strip() for k in ('company', 'document', 'phone', 'email', 'notes')]
-        active = int(request.form.get('active') == '1')
-        before = dict(client)
-        db().execute('UPDATE clients SET name=?,company=?,document=?,phone=?,email=?,notes=?,active=? WHERE id=?', [name] + fields + [active, client_id])
-        audit('cliente corrigido', json.dumps({'id': client_id, 'motivo': reason, 'anterior': before}, ensure_ascii=False))
+        active = request.form.get('active', str(client['active']))
+        if active not in ('0','1'): abort(400, 'Situação inválida')
+        fields['active'] = int(active)
+        db().execute('UPDATE clients SET name=:name,company=:company,document=:document,phone=:phone,email=:email,notes=:notes,whatsapp=:whatsapp,address=:address,instagram=:instagram,website=:website,business_area=:business_area,active=:active WHERE id=:id', {**fields, 'id': client_id})
+        record_change('cliente corrigido', client, reason, fields)
         db().commit()
         return redirect(url_for('clients'))
-    return render_template('edit_client.html', client=client)
+    history = change_history('cliente corrigido', client_id)
+    for entry in history:
+        entry.setdefault('usuario_id', 'não registrado')
+        entry.setdefault('anterior', {})
+        entry.setdefault('novo', {})
+    projects = db().execute('SELECT id,name,status FROM projects WHERE client_id=? ORDER BY id DESC', (client_id,)).fetchall()
+    diagnostics_list = db().execute('SELECT id,status,realized FROM diagnostics WHERE client_id=? ORDER BY id DESC', (client_id,)).fetchall()
+    charges = db().execute('SELECT c.id,c.kind,c.due,c.amount_cents,c.cancelled,p.name project,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c JOIN projects p ON p.id=c.project_id WHERE p.client_id=? ORDER BY c.due DESC', (client_id,)).fetchall()
+    contracts = db().execute('SELECT c.id,c.version,c.status,p.name project FROM contracts c JOIN projects p ON p.id=c.project_id WHERE p.client_id=? ORDER BY c.id DESC', (client_id,)).fetchall()
+    return render_template('edit_client.html', client=client, history=history, projects=projects, diagnostics_list=diagnostics_list, charges=charges, contracts=contracts)
+
+@app.route('/clientes/<int:client_id>/whatsapp', methods=['GET','POST'])
+def client_whatsapp(client_id):
+    client = row('SELECT id,name,phone,whatsapp FROM clients WHERE id=?', (client_id,))
+    number = client['whatsapp'] or client['phone'] or ''
+    message = 'Olá, ' + client['name'] + '!'
+    link = None
+    if request.method == 'POST':
+        number = checked_phone(request.form.get('number', ''))
+        digits = ''.join(ch for ch in number if ch in '0123456789')
+        message = request.form.get('message', '').strip()
+        if not 12 <= len(digits) <= 15 or digits.startswith('0') or not message or len(message) > 2000 or any(ord(ch) < 32 and ch not in '\r\n\t' for ch in message):
+            abort(400, 'Informe número internacional sem zeros à esquerda e mensagem válida')
+        link = 'https://wa.me/' + digits + '?' + urlencode({'text': message}, quote_via=quote)
+    return render_template('client_whatsapp.html', client=client, number=number, message=message, link=link)
 
 @app.route('/diagnosticos', methods=['GET','POST'])
 def diagnostics():
     if request.method == 'POST':
-        client_id = int(request.form['client_id']); row('SELECT id FROM clients WHERE id=?', (client_id,))
-        status = request.form.get('status','pendente')
-        if status not in ('não solicitado','pendente','em análise','concluído','enviado'): abort(400)
-        fields = [request.form.get(k,'').strip() for k in ('requested','completed','mobile','speed','google_presence','contact','positives','problems','suggestions','link','sent')]
-        db().execute('INSERT INTO diagnostics(client_id,status,realized,requested,completed,mobile,speed,google_presence,contact,positives,problems,suggestions,link,sent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [client_id,status,int(request.form.get('realized') == 'sim')] + fields)
-        audit('diagnóstico criado', str(client_id)); db().commit(); return redirect(url_for('diagnostics'))
-    return render_template('diagnostics.html', clients=db().execute('SELECT * FROM clients WHERE active=1 ORDER BY name').fetchall(), rows=db().execute('SELECT d.*,c.name FROM diagnostics d JOIN clients c ON c.id=d.client_id ORDER BY d.id DESC').fetchall())
+        client_id = request.form.get('client_id', type=int)
+        if not client_id: abort(400, 'Cliente obrigatório')
+        client_row = row('SELECT id,active FROM clients WHERE id=?', (client_id,))
+        if not client_row['active']: abort(400, 'Cliente arquivado')
+        fields = diagnostic_values(request.form)
+        cur = db().execute('INSERT INTO diagnostics(client_id,status,realized,requested,completed,mobile,speed,google_presence,contact,positives,problems,suggestions,link,sent,responsible,whatsapp,analyzed_url) VALUES (:client_id,:status,:realized,:requested,:completed,:mobile,:speed,:google_presence,:contact,:positives,:problems,:suggestions,:link,:sent,:responsible,:whatsapp,:analyzed_url)', {**fields, 'client_id': client_id})
+        audit('diagnóstico criado', json.dumps({'id': cur.lastrowid, 'cliente_id': client_id, 'usuario_id': g.user['id']}, ensure_ascii=False)); db().commit(); return redirect(url_for('diagnostics'))
+    status = request.args.get('status', '')
+    realized = request.args.get('realized', '')
+    search = request.args.get('q', '').strip()
+    if status and status not in ('não solicitado','pendente','em análise','concluído','enviado'): abort(400)
+    if realized not in ('','sim','não') or len(search) > 200: abort(400)
+    where, args = [], []
+    if status: where.append('d.status=?'); args.append(status)
+    if realized: where.append('d.realized=?'); args.append(int(realized == 'sim'))
+    if search:
+        q = '%' + search.replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
+        search_cols = ('c.name','c.company','d.responsible','d.whatsapp','d.analyzed_url','d.link')
+        where.append('(' + ' OR '.join("coalesce(" + col + ",'') LIKE ? ESCAPE '\\'" for col in search_cols) + ')')
+        args.extend([q] * len(search_cols))
+    rows = db().execute('SELECT d.*,c.name,c.company FROM diagnostics d JOIN clients c ON c.id=d.client_id WHERE ' + (' AND '.join(where) or '1=1') + ' ORDER BY d.id DESC', args).fetchall()
+    return render_template('diagnostics.html', clients=db().execute('SELECT * FROM clients WHERE active=1 ORDER BY name').fetchall(), rows=rows)
+
+def diagnostic_values(form, previous=None):
+    def field(key): return form.get(key, (previous[key] or '') if previous else '').strip()
+    status = field('status') or ('pendente' if previous is None else '')
+    realized = form.get('realized', 'sim' if previous and previous['realized'] else 'não')
+    if status not in ('não solicitado','pendente','em análise','concluído','enviado') or realized not in ('sim','não'): abort(400, 'Dados inválidos')
+    values = {'status': status, 'realized': int(realized == 'sim')}
+    for key in ('requested','completed','sent'):
+        value = field(key)
+        values[key] = iso(value) if value else None
+    for earlier, later in (('requested','completed'), ('requested','sent'), ('completed','sent')):
+        if values[earlier] and values[later] and values[earlier] > values[later]: abort(400, 'Datas de diagnóstico inconsistentes')
+    for key in ('mobile','speed','google_presence','contact','positives','problems','suggestions','responsible'):
+        values[key] = field(key)
+        if len(values[key]) > 10000: abort(400, 'Campo muito longo')
+    if len(values['responsible']) > 200: abort(400, 'Campo muito longo')
+    values['whatsapp'] = checked_phone(field('whatsapp'))
+    values['link'] = checked_url(field('link'))
+    values['analyzed_url'] = checked_url(field('analyzed_url'))
+    return values
 
 def checked_url(value):
     value = value.strip()
     if value:
         try:
+            if len(value)>2048 or any(ch.isspace() or ord(ch)<32 or ord(ch)==127 or ch=='\\' for ch in value): abort(400, 'Link inválido')
             parsed = urlsplit(value)
-            if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+            if parsed.scheme not in ('http', 'https') or not parsed.hostname or '.' not in parsed.hostname or parsed.hostname.startswith('.') or parsed.hostname.endswith('.') or '@' in parsed.netloc or parsed.username is not None or parsed.password is not None or parsed.port == 0:
                 abort(400, 'Link inválido')
         except ValueError:
             abort(400, 'Link inválido')
@@ -559,25 +657,18 @@ def close_cancellation(cancellation_id):
 
 @app.route('/diagnosticos/<int:diagnostic_id>/editar', methods=['GET', 'POST'])
 def edit_diagnostic(diagnostic_id):
+    if request.method == 'POST': db().execute('BEGIN IMMEDIATE')
     item = row('SELECT * FROM diagnostics WHERE id=?', (diagnostic_id,))
     if request.method == 'POST':
         reason = request.form.get('reason', '').strip()
-        status = request.form.get('status', '')
-        realized = request.form.get('realized', '')
-        if not reason or status not in ('não solicitado', 'pendente', 'em análise', 'concluído', 'enviado') or realized not in ('sim', 'não'):
-            abort(400, 'Dados inválidos')
-        changes = {'status': status, 'realized': int(realized == 'sim')}
-        for key in ('requested', 'completed', 'sent'):
-            value = request.form.get(key, '').strip()
-            changes[key] = iso(value) if value else None
-        for key in ('mobile', 'speed', 'google_presence', 'contact', 'positives', 'problems', 'suggestions'):
-            changes[key] = request.form.get(key, '').strip()
-        changes['link'] = checked_url(request.form.get('link', ''))
-        db().execute('UPDATE diagnostics SET status=:status,realized=:realized,requested=:requested,completed=:completed,sent=:sent,mobile=:mobile,speed=:speed,google_presence=:google_presence,contact=:contact,positives=:positives,problems=:problems,suggestions=:suggestions,link=:link WHERE id=:id', {**changes, 'id': diagnostic_id})
+        if not reason or len(reason) > 2000: abort(400, 'Motivo obrigatório')
+        changes = diagnostic_values(request.form, item)
+        db().execute('UPDATE diagnostics SET status=:status,realized=:realized,requested=:requested,completed=:completed,sent=:sent,mobile=:mobile,speed=:speed,google_presence=:google_presence,contact=:contact,positives=:positives,problems=:problems,suggestions=:suggestions,link=:link,responsible=:responsible,whatsapp=:whatsapp,analyzed_url=:analyzed_url WHERE id=:id', {**changes, 'id': diagnostic_id})
         record_change('diagnóstico corrigido', item, reason, changes)
         db().commit()
         return redirect(url_for('edit_diagnostic', diagnostic_id=diagnostic_id))
-    return render_template('edit_diagnostic.html', item=item, history=change_history('diagnóstico corrigido', diagnostic_id))
+    client = row('SELECT id,name,company FROM clients WHERE id=?', (item['client_id'],))
+    return render_template('edit_diagnostic.html', item=item, client=client, history=change_history('diagnóstico corrigido', diagnostic_id))
 
 @app.route('/projetos', methods=['GET','POST'])
 def projects():

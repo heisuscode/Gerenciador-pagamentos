@@ -159,6 +159,8 @@ def test_upgrade_existing_database(tmp_path):
     with sqlite3.connect(path) as old:
         old.executescript(Path('schema.sql').read_text(encoding='utf-8'))
         old.execute("INSERT INTO clients(name) VALUES ('Cliente anterior')")
+        old.execute("INSERT INTO diagnostics(client_id,status,realized) VALUES (1,'pendente',0)")
+        old.execute("INSERT INTO audit(event,details) VALUES ('cliente corrigido','{\"id\":1,\"motivo\":\"Legado\",\"anterior\":{\"name\":\"Antigo\"}}')")
         old.execute("INSERT INTO projects(client_id,name,model,status,total_cents,entry_cents) VALUES (1,'Antigo','venda','entregue',10000,5000)")
         old.execute("INSERT INTO stages(project_id,name,status,started,approval,checklist) VALUES (1,'Design','em andamento','2025-01-01','Anotação antiga','Item antigo')")
         old.execute("INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (1,'entrada',5000,'2025-01-01')")
@@ -168,8 +170,10 @@ def test_upgrade_existing_database(tmp_path):
         init_db()
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
+        assert db().execute('SELECT whatsapp,address,instagram,website,business_area FROM clients').fetchone()[:] == (None, None, None, None, None)
+        assert db().execute('SELECT status,responsible,whatsapp,analyzed_url FROM diagnostics').fetchone()[:] == ('pendente', None, None, None)
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 10
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 11
         old_payment = db().execute('SELECT interest_cents,interest_rate_pct,interest_calculated_on FROM payments').fetchone()
         assert old_payment[:] == (100, None, None)
         assert db().execute('SELECT imported,import_key FROM projects').fetchone()[:] == (0, None)
@@ -702,3 +706,105 @@ def test_project_hosting_renewal_alerts_and_report_function(client, monkeypatch)
     with app.test_request_context('/'):
         assert not module.dashboard_data()['groups']['renovacoes-dominio'][1]
     assert module.project_conditions is not module.report_project_conditions
+
+def test_clients_fields_search_history_and_whatsapp(client):
+    import json
+    assert client.get('/clientes/1/whatsapp').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/clientes')
+    assert post(client, '/clientes', name='Cliente', email='invalido').status_code == 400
+    for bad_phone in ('abc', '12345', '55+11900000001'):
+        assert post(client, '/clientes', name='Cliente', whatsapp=bad_phone).status_code == 400
+    for bad_url in ('javascript:alert(1)', 'data:text/html,x', 'https://user:pass@example.test', 'https://@example.test', 'https://semponto', 'https://example.test\\x', 'https://example.test:0/'):
+        assert post(client, '/clientes', name='Cliente', instagram=bad_url).status_code == 400
+        assert post(client, '/clientes', name='Cliente', website=bad_url).status_code == 400
+    assert post(client, '/clientes', name='Cliente Teste', company='Empresa Teste', document='00.000.000/0001-00', phone='(11) 3000-0000', whatsapp='+55 (11) 90000-0001', email='contato@example.test', address='Rua Exemplo, 100', instagram='https://instagram.com/exemplo-teste', website='https://site.example.test', business_area='Comércio', notes='Observação inicial').status_code == 302
+    assert post(client, '/clientes', name='Outro Cliente', company='Outra Empresa', business_area='Serviços').status_code == 302
+    for term in ('%2B55%20(11)%2090000-0001', 'instagram.com/exemplo-teste', 'site.example.test', 'Comércio', '00.000.000/0001-00'):
+        page = client.get('/clientes?q=' + term).get_data(as_text=True)
+        assert 'Cliente Teste' in page and 'Outro Cliente' not in page
+    for wildcard in ('%25', '_'):
+        page = client.get('/clientes?q=' + wildcard).get_data(as_text=True)
+        assert 'Cliente Teste' not in page and 'Outro Cliente' not in page
+    assert client.get('/clientes?q=' + ('a' * 201)).status_code == 400
+    assert 'Cliente Teste' not in client.get('/clientes?status=inativo').get_data(as_text=True)
+    assert client.get('/clientes?status=x').status_code == 400
+    assert client.post('/clientes/1/editar', data={'name': 'Cliente Teste', 'reason': 'Teste'}).status_code == 403
+    assert client.post('/clientes/1/whatsapp', data={'number': '+5511900000001', 'message': 'Oi'}).status_code == 403
+    post(client, '/projetos', client_id='1', name='Projeto Vínculo', model='venda', total='200', monthly='0', entry_due='2025-02-01')
+    post(client, '/diagnosticos', client_id='1', status='pendente', realized='não')
+    post(client, '/projetos/1/contrato', body='Minuta de vínculo')
+    with app.app_context():
+        db().execute("INSERT INTO audit(event,details) VALUES ('cliente corrigido','{\"id\":1,\"motivo\":\"Legado\",\"anterior\":{\"name\":\"Antigo\"}}')")
+        db().commit()
+    assert post(client, '/clientes/1/editar', name='Cliente Teste', reason='', active='1').status_code == 400
+    assert post(client, '/clientes/1/editar', name='Cliente Teste', reason='Teste', active='2').status_code == 400
+    assert post(client, '/clientes/1/editar', name='Cliente Teste', company='Empresa Teste', document='00.000.000/0001-00', phone='(11) 3000-0000', whatsapp='+55 (11) 90000-0001', email='contato@example.test', address='Rua Nova, 200', instagram='https://instagram.com/atualizado_teste', website='https://novo.example.test', business_area='Tecnologia', notes='Atualizado', active='0', reason='Atualização cadastral').status_code == 302
+    archived = client.get('/clientes?status=inativo').get_data(as_text=True)
+    assert 'Cliente Teste' in archived and 'Outro Cliente' not in archived
+    active_list = client.get('/clientes?status=ativo').get_data(as_text=True)
+    assert 'Outro Cliente' in active_list and 'Cliente Teste' not in active_list
+    detail = client.get('/clientes/1/editar').get_data(as_text=True)
+    for expected in ('Cadastro:', 'Rua Nova, 200', 'https://instagram.com/atualizado_teste', 'https://novo.example.test', 'Tecnologia', 'Projeto Vínculo', 'Diagnóstico 1', 'entrada', 'versão 1', 'Atualização cadastral', 'Legado', 'não registrado'):
+        assert expected in detail
+    with app.app_context():
+        entries = [json.loads(r[0]) for r in db().execute("SELECT details FROM audit WHERE event='cliente corrigido' ORDER BY id DESC")]
+        assert entries[0]['usuario_id'] == 1 and entries[0]['motivo'] == 'Atualização cadastral'
+        assert entries[0]['anterior']['address'] == 'Rua Exemplo, 100' and entries[0]['novo']['address'] == 'Rua Nova, 200'
+    wa_get = client.get('/clientes/1/whatsapp').get_data(as_text=True)
+    assert '+55 (11) 90000-0001' in wa_get and 'Olá, Cliente Teste!' in wa_get and 'https://wa.me/' not in wa_get
+    assert post(client, '/clientes/1/whatsapp', number='11900000001', message='Oi').status_code == 400
+    assert post(client, '/clientes/1/whatsapp', number='05511900000001', message='Oi').status_code == 400
+    assert post(client, '/clientes/1/whatsapp', number='+5511900000001', message='   ').status_code == 400
+    assert post(client, '/clientes/1/whatsapp', number='+5511900000001', message='x' * 2001).status_code == 400
+    wa_post = post(client, '/clientes/1/whatsapp', number='+55 (11) 90000-0001', message='Olá, tudo bem? Teste 100%')
+    assert wa_post.status_code == 200
+    wa_html = wa_post.get_data(as_text=True)
+    assert 'https://wa.me/5511900000001?text=Ol%C3%A1%2C%20tudo%20bem%3F%20Teste%20100%25' in wa_html
+    assert 'rel="noopener noreferrer"' in wa_html
+
+def test_diagnostics_fields_validation_search_and_history(client):
+    import json
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Cliente Diag', company='Empresa Alfa')
+    post(client, '/clientes', name='Cliente Arquivado', company='Empresa Arquivada')
+    post(client, '/clientes/2/editar', name='Cliente Arquivado', active='0', reason='Arquivamento')
+    assert post(client, '/diagnosticos', status='pendente', realized='não').status_code == 400
+    assert post(client, '/diagnosticos', client_id='999', status='pendente', realized='não').status_code == 404
+    assert post(client, '/diagnosticos', client_id='2', status='pendente', realized='não').status_code == 400
+    assert post(client, '/diagnosticos', client_id='1', analyzed_url='javascript:alert(1)').status_code == 400
+    assert post(client, '/diagnosticos', client_id='1', link='ftp://example.test/doc').status_code == 400
+    assert post(client, '/diagnosticos', client_id='1', whatsapp='abc').status_code == 400
+    assert post(client, '/diagnosticos', client_id='1', requested='2025-02-10', completed='2025-02-05').status_code == 400
+    assert post(client, '/diagnosticos', client_id='1', completed='2025-02-10', sent='2025-02-09').status_code == 400
+    assert post(client, '/diagnosticos', client_id='1', requested='2025-02-10', sent='2025-02-01').status_code == 400
+    assert post(client, '/diagnosticos', client_id='1', responsible='Resp Alfa', whatsapp='+55 11 90000-0002', analyzed_url='https://analise.example.test', link='https://diag.example.test/1', status='em análise', realized='não', requested='2025-02-01').status_code == 302
+    post(client, '/clientes', name='Cliente Beta', company='Empresa Beta')
+    assert post(client, '/diagnosticos', client_id='3', responsible='Resp Beta', whatsapp='+55 11 90000-0003', analyzed_url='https://beta.example.test', link='https://diag.example.test/2', status='enviado', realized='sim', requested='2025-02-01', completed='2025-02-02', sent='2025-02-03').status_code == 302
+    assert client.post('/diagnosticos/1/editar', data={'status': 'concluído', 'realized': 'sim', 'reason': 'Teste'}).status_code == 403
+    assert post(client, '/diagnosticos/1/editar', responsible='Resp Atualizado', whatsapp='+55 11 90000-0004', analyzed_url='https://novo.analise.example.test', link='https://diag.example.test/1-v2', status='concluído', realized='sim', requested='2025-02-01', completed='2025-02-04', reason='Conclusão da análise').status_code == 302
+    with app.app_context():
+        h = json.loads(db().execute("SELECT details FROM audit WHERE event='diagnóstico corrigido'").fetchone()[0])
+        assert h['usuario_id'] == 1 and h['motivo'] == 'Conclusão da análise'
+        assert h['anterior']['responsible'] == 'Resp Alfa' and h['novo']['responsible'] == 'Resp Atualizado'
+        assert h['anterior']['analyzed_url'] == 'https://analise.example.test' and h['novo']['analyzed_url'] == 'https://novo.analise.example.test'
+        assert h['anterior']['whatsapp'] == '+55 11 90000-0002' and h['novo']['whatsapp'] == '+55 11 90000-0004'
+    detail = client.get('/diagnosticos/1/editar').get_data(as_text=True)
+    for expected in ('Conclusão da análise', 'Resp Alfa', 'Resp Atualizado', '/clientes/1/editar', 'Cliente Diag', 'Empresa Alfa', 'https://novo.analise.example.test', 'https://diag.example.test/1-v2', 'rel="noopener noreferrer"'):
+        assert expected in detail
+    def table_part(query):
+        return client.get('/diagnosticos' + query).get_data(as_text=True).split('<h2>Registros</h2>', 1)[1]
+    assert '/diagnosticos/1/editar' in table_part('?status=concluído') and '/diagnosticos/2/editar' not in table_part('?status=concluído')
+    assert '/diagnosticos/1/editar' in table_part('?realized=sim') and '/diagnosticos/2/editar' in table_part('?realized=sim')
+    assert 'Nenhum diagnóstico encontrado' in table_part('?realized=não')
+    assert '/diagnosticos/1/editar' in table_part('?q=Resp%20Atualizado') and '/diagnosticos/2/editar' not in table_part('?q=Resp%20Atualizado')
+    assert '/diagnosticos/2/editar' in table_part('?q=90000-0003') and '/diagnosticos/1/editar' not in table_part('?q=90000-0003')
+    assert '/diagnosticos/1/editar' in table_part('?q=novo.analise.example.test') and '/diagnosticos/2/editar' not in table_part('?q=novo.analise.example.test')
+    assert '/diagnosticos/2/editar' in table_part('?q=Empresa%20Beta') and '/diagnosticos/1/editar' not in table_part('?q=Empresa%20Beta')
+    assert 'Nenhum diagnóstico encontrado' in table_part('?q=%25')
+    assert client.get('/diagnosticos?status=x').status_code == 400
+    assert client.get('/diagnosticos?realized=x').status_code == 400
+    assert client.get('/diagnosticos?q=' + ('a' * 201)).status_code == 400
