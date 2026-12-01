@@ -168,7 +168,7 @@ def test_upgrade_existing_database(tmp_path):
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 5
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 6
         old_payment = db().execute('SELECT interest_cents,interest_rate_pct,interest_calculated_on FROM payments').fetchone()
         assert old_payment[:] == (100, None, None)
         assert db().execute('SELECT daily_rate_pct FROM finance_settings').fetchone()[0] == '5'
@@ -231,6 +231,8 @@ def test_user_administration_and_session_revocation(client):
     assert member.get('/').status_code == 200
     assert member.get('/usuarios').status_code == 403
     assert member.get('/configuracoes/juros').status_code == 403
+    assert member.get('/configuracoes/alertas').status_code == 403
+    assert post(member, '/configuracoes/alertas', advance_days='1', reason='Teste').status_code == 403
     assert post(member, '/configuracoes/juros', daily_rate_pct='20', reason='Teste').status_code == 403
     assert post(member, '/usuarios/1/situacao', active='0', reason='Teste', confirm='sim').status_code == 403
     assert post(client, '/usuarios/2/situacao', active='0', reason='Teste').status_code == 400
@@ -449,3 +451,39 @@ def test_operational_and_financial_status_plan_filters(client):
     assert client.get('/relatorios?model=ilegítimo').status_code == 400
     assert client.get('/relatorios/operacionais?stage_status=inexistente').status_code == 400
     assert client.get('/relatorios/operacionais?method=Pix').status_code == 400
+
+def test_dashboard_metrics_alerts_and_settings(client, monkeypatch):
+    import app as module
+    class FixedDate(date):
+        @classmethod
+        def today(cls): return cls(2025, 1, 15)
+    monkeypatch.setattr(module, 'date', FixedDate)
+    assert client.get('/painel/pendentes').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    assert client.post('/configuracoes/alertas', data={'advance_days': '5'}).status_code == 403
+    assert post(client, '/configuracoes/alertas', advance_days='91', reason='Teste').status_code == 400
+    post(client, '/clientes', name='Cliente teste')
+    post(client, '/diagnosticos', client_id='1', status='pendente', realized='não')
+    post(client, '/projetos', client_id='1', name='Aluguel', model='aluguel', total='200', monthly='150', entry_due='2025-01-10')
+    post(client, '/projetos/1/contrato', body='Minuta de teste')
+    post(client, '/contratos/1/situacao', status='enviado', reason='Teste', event_date='2025-01-10')
+    post(client, '/projetos/1/entrega', delivered='2024-12-15', first_due='2025-01-15')
+    post(client, '/cobrancas/1', principal='40', paid_on='2025-01-10', method='Pix')
+    post(client, '/cobrancas/3', principal='20', paid_on='2025-01-14', method='Pix', charge_interest='on', interest='3')
+    with app.test_request_context('/'):
+        data = module.dashboard_data()
+        assert data['predicted'] == 25000 and data['received'] == 6300 and data['pending'] == 194000
+        assert data['rental_monthly'] == 15000
+        assert len(data['groups']['diagnosticos-pendentes'][1]) == 1
+        assert len(data['groups']['contratos'][1]) == 1
+        assert len(data['groups']['atrasadas'][1]) == 2
+        assert len(data['groups']['proximas'][1]) == 1
+        assert data['revenue_months'][-1]['amount'] == 6300
+    assert client.get('/painel/pendentes').status_code == 200
+    assert client.get('/painel/desconhecido').status_code == 404
+    assert post(client, '/configuracoes/alertas', advance_days='0', reason='Teste').status_code == 302
+    assert 'Alertas próximos: 0 dia(s)' in client.get('/').get_data(as_text=True)
+    with app.app_context():
+        assert db().execute('SELECT advance_days FROM alert_settings').fetchone()[0] == 0

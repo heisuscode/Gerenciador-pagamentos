@@ -8,7 +8,7 @@ import secrets
 import sqlite3
 import time
 from xml.sax.saxutils import escape
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from pathlib import Path
@@ -61,6 +61,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('005_interest_settings',)).fetchone():
         migration = (ROOT / 'migrations' / '005_interest_settings.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('005_interest_settings');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('006_alert_settings',)).fetchone():
+        migration = (ROOT / 'migrations' / '006_alert_settings.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('006_alert_settings');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -153,6 +156,23 @@ def interest_settings():
         return redirect(url_for('interest_settings'))
     history = db().execute("SELECT details,created_at FROM audit WHERE event='taxa de juros alterada' ORDER BY id DESC").fetchall()
     return render_template('interest_settings.html', rate=current_daily_rate(), history=history)
+
+@app.route('/configuracoes/alertas', methods=['GET', 'POST'])
+@admin_required
+def alert_settings():
+    if request.method == 'POST':
+        raw = request.form.get('advance_days', '')
+        reason = request.form.get('reason', '').strip()
+        if not raw.isascii() or not raw.isdigit() or len(raw) > 2 or int(raw) > 90 or not reason:
+            abort(400, 'Antecedência ou motivo inválido')
+        db().execute('BEGIN IMMEDIATE')
+        old = db().execute('SELECT advance_days FROM alert_settings WHERE id=1').fetchone()[0]
+        db().execute('UPDATE alert_settings SET advance_days=? WHERE id=1', (int(raw),))
+        audit('antecedência de alertas alterada', json.dumps({'usuario_id': g.user['id'], 'anterior': old, 'nova': int(raw), 'motivo': reason}, ensure_ascii=False))
+        db().commit()
+        return redirect(url_for('alert_settings'))
+    days = db().execute('SELECT advance_days FROM alert_settings WHERE id=1').fetchone()[0]
+    return render_template('alert_settings.html', days=days)
 
 
 def login_bucket(kind, value):
@@ -277,16 +297,72 @@ def user_status(user_id):
 
 @app.get('/')
 def dashboard():
-    metrics = {name: db().execute(query).fetchone()[0] for name, query in {
-        'Clientes': 'SELECT count(*) FROM clients WHERE active=1',
-        'Projetos': 'SELECT count(*) FROM projects',
-        'Em desenvolvimento': "SELECT count(*) FROM projects WHERE status='em desenvolvimento'",
-        'Entregues': 'SELECT count(*) FROM projects WHERE delivered IS NOT NULL',
-        'Diagnósticos pendentes': "SELECT count(*) FROM diagnostics WHERE status IN ('pendente','em análise')",
-        'Cobranças abertas': 'SELECT count(*) FROM charges c WHERE cancelled=0 AND amount_cents > coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0)',
-    }.items()}
-    upcoming = db().execute('SELECT c.*,p.name project, cl.name client, c.amount_cents-coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) balance FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.cancelled=0 AND balance>0 ORDER BY due LIMIT 10').fetchall()
-    return render_template('dashboard.html', metrics=metrics, upcoming=upcoming, today=date.today().isoformat())
+    data = dashboard_data()
+    return render_template('dashboard.html', **data)
+
+def dashboard_data():
+    today = date.today()
+    start = today.replace(day=1)
+    end = installment_day(start, 1) - timedelta(days=1)
+    advance = db().execute('SELECT advance_days FROM alert_settings WHERE id=1').fetchone()[0]
+    cutoff = (today + timedelta(days=advance)).isoformat()
+    now = today.isoformat()
+    charges = db().execute("SELECT c.*,p.name project,cl.name client,c.amount_cents-coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) balance FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.cancelled=0 ORDER BY c.due,c.id").fetchall()
+    projects = db().execute("SELECT p.*,cl.name client,coalesce((SELECT sum(pay.principal_cents) FROM payments pay JOIN charges c ON c.id=pay.charge_id WHERE c.project_id=p.id AND c.kind='entrada' AND c.cancelled=0),0) entry_paid,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND s.status='concluída') done_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id) total_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND (s.started IS NOT NULL OR s.status!='não iniciada')) started_stages FROM projects p JOIN clients cl ON cl.id=p.client_id ORDER BY p.id DESC").fetchall()
+    diagnoses = db().execute('SELECT d.*,cl.name client FROM diagnostics d JOIN clients cl ON cl.id=d.client_id ORDER BY d.id DESC').fetchall()
+    clients = db().execute('SELECT * FROM clients WHERE active=1 ORDER BY name').fetchall()
+    contracts = db().execute("SELECT c.id,c.version,c.status,p.name project,cl.name client FROM contracts c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.status IN ('enviado','aguardando assinatura') ORDER BY c.id DESC").fetchall()
+    cancellations = db().execute("SELECT x.id,x.status,x.desired_date,p.name project,p.id project_id FROM cancellations x JOIN projects p ON p.id=x.project_id WHERE x.status!='encerrado' ORDER BY x.desired_date").fetchall()
+    payments = db().execute('SELECT pay.paid_on,pay.method,pay.principal_cents,pay.interest_cents,c.id charge_id,c.kind,p.name project,cl.name client FROM payments pay JOIN charges c ON c.id=pay.charge_id JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id ORDER BY pay.paid_on DESC,pay.id DESC LIMIT 5').fetchall()
+    received = db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM payments WHERE paid_on>=? AND paid_on<=?', (start.isoformat(),end.isoformat())).fetchone()[0]
+    open_charges = [c for c in charges if c['balance'] > 0]
+    def charge_item(c):
+        return {'label': c['client'] + ' · ' + c['project'] + ' · ' + c['kind'], 'detail': c['due'] + ' · ' + app.jinja_env.filters['brl'](c['balance']), 'url': url_for('charge', charge_id=c['id'])}
+    def project_item(p):
+        return {'label': p['client'] + ' · ' + p['name'], 'detail': p['status'] + ' · etapas concluídas: ' + str(p['done_stages']) + '/' + str(p['total_stages']), 'url': url_for('project', project_id=p['id'])}
+    def diagnosis_item(d):
+        return {'label': d['client'], 'detail': d['status'], 'url': url_for('edit_diagnostic', diagnostic_id=d['id'])}
+    active_rentals = [p for p in projects if p['model']=='aluguel' and p['delivered'] and p['status']!='cancelado']
+    entry_paid = [p for p in projects if p['entry_cents'] > 0 and p['entry_paid'] >= p['entry_cents']]
+    upcoming = [c for c in open_charges if now <= c['due'] <= cutoff]
+    overdue = [c for c in open_charges if c['due'] < now]
+    pending_diagnoses = [d for d in diagnoses if d['status'] in ('pendente','em análise')]
+    done_diagnoses = [d for d in diagnoses if d['realized'] == 1]
+    groups = {
+        'clientes': ('Clientes ativos', [{'label': c['name'], 'detail': c['company'] or '', 'url': url_for('edit_client', client_id=c['id'])} for c in clients]),
+        'projetos': ('Todos os projetos', [project_item(p) for p in projects]),
+        'desenvolvimento': ('Projetos em desenvolvimento', [project_item(p) for p in projects if p['status']=='em desenvolvimento']),
+        'entregues': ('Projetos entregues', [project_item(p) for p in projects if p['delivered']]),
+        'alugueis': ('Aluguéis entregues não cancelados', [project_item(p) for p in active_rentals]),
+        'vendas': ('Projetos de venda cadastrados', [project_item(p) for p in projects if p['model']=='venda']),
+        'entradas-pagas': ('Entradas acordadas pagas', [project_item(p) for p in entry_paid]),
+        'diagnosticos-pendentes': ('Diagnósticos pendentes ou em análise', [diagnosis_item(d) for d in pending_diagnoses]),
+        'diagnosticos-realizados': ('Diagnósticos marcados como realizados', [diagnosis_item(d) for d in done_diagnoses]),
+        'pendentes': ('Cobranças em aberto', [charge_item(c) for c in open_charges]),
+        'proximas': ('Cobranças próximas do vencimento', [charge_item(c) for c in upcoming]),
+        'atrasadas': ('Cobranças atrasadas', [charge_item(c) for c in overdue]),
+        'mensalidades-atrasadas': ('Mensalidades atrasadas', [charge_item(c) for c in overdue if c['kind']=='mensalidade']),
+        'entrada-pendente': ('Entradas pendentes', [charge_item(c) for c in open_charges if c['kind']=='entrada']),
+        'entrada-aguarda-inicio': ('Entrada paga sem etapa iniciada', [project_item(p) for p in entry_paid if not p['delivered'] and p['status']!='cancelado' and p['started_stages']==0]),
+        'restante-pendente': ('Restante em aberto em projeto entregue', [charge_item(c) for c in open_charges if c['kind']=='restante' and any(p['id']==c['project_id'] and p['delivered'] for p in projects)]),
+        'entregas-proximas': ('Entregas previstas próximas ou atrasadas', [project_item(p) | {'detail': 'Previsão: ' + p['expected']} for p in projects if p['expected'] and p['expected']<=cutoff and not p['delivered'] and p['status']!='cancelado']),
+        'contratos': ('Contratos enviados ou aguardando assinatura', [{'label': c['client'] + ' · ' + c['project'], 'detail': c['status'] + ' · versão ' + str(c['version']), 'url': url_for('contract_detail', contract_id=c['id'])} for c in contracts]),
+        'cancelamentos': ('Cancelamentos em aberto', [{'label': c['project'], 'detail': c['status'] + ' · data desejada: ' + c['desired_date'], 'url': url_for('cancellation', project_id=c['project_id'])} for c in cancellations]),
+    }
+    revenue_months = []
+    for offset in range(-5, 1):
+        month_start = installment_day(start, offset)
+        month_end = installment_day(month_start, 1) - timedelta(days=1)
+        total = db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM payments WHERE paid_on>=? AND paid_on<=?', (month_start.isoformat(), month_end.isoformat())).fetchone()[0]
+        revenue_months.append({'label': month_start.strftime('%m/%Y'), 'start': month_start.isoformat(), 'end': month_end.isoformat(), 'amount': total})
+    return {'groups': groups, 'today': now, 'advance': advance, 'start': start.isoformat(), 'end': end.isoformat(), 'predicted': sum(c['amount_cents'] for c in charges if start.isoformat() <= c['due'] <= end.isoformat()), 'received': received, 'pending': sum(c['balance'] for c in open_charges), 'rental_monthly': sum(p['monthly_cents'] for p in active_rentals), 'payments': payments, 'revenue_months': revenue_months, 'revenue_max': max([m['amount'] for m in revenue_months] + [1])}
+
+@app.get('/painel/<group>')
+def dashboard_list(group):
+    groups = dashboard_data()['groups']
+    if group not in groups: abort(404)
+    title, items = groups[group]
+    return render_template('dashboard_list.html', title=title, items=items)
 
 @app.route('/clientes', methods=['GET','POST'])
 def clients():
