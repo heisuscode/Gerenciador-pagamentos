@@ -1,8 +1,7 @@
-{% extends 'base.html' %}{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('edit_client', client_id=p.client_id) }}">{{ p.client }}</a><span>{{ p.name }}</span>{% endblock %}{% block content %}
-{% set open_charges = charges|rejectattr('cancelled')|selectattr('due', 'lt', today)|list %}
-{% set ns = namespace(overdue=0) %}{% for c in open_charges %}{% if c.amount_cents > c.paid %}{% set ns.overdue = ns.overdue + 1 %}{% endif %}{% endfor %}
+﻿{% extends 'base.html' %}{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('edit_client', client_id=p.client_id) }}">{{ p.client }}</a><span>{{ p.name }}</span>{% endblock %}{% block content %}
+{% set ns = {"overdue": overdue} %}
 <div class="heading">
-  <div><p class="eyebrow">{{ p.client }} · {{ p.model }}</p><h1>{{ p.name }}</h1><p class="sub"><span class="badge {{ 'ok' if p.status == 'entregue' else 'danger' if p.status == 'cancelado' else 'warn' if p.status == 'pausado' else '' }}">{{ p.status }}</span> · Investimento {{ p.total_cents|brl }} · Mensal {{ p.effective_monthly|brl }}</p></div>
+  <div><p class="eyebrow">{{ p.client }} · {{ p.model }}</p><h1>{{ p.name }}</h1><p class="sub"><span class="badge {% if p.status == 'entregue' %}ok{% elif p.status == 'cancelado' %}danger{% elif p.status == 'pausado' %}warn{% endif %}">{{ p.status }}</span> · Investimento {{ p.total_cents|brl }} · Mensal {{ p.effective_monthly|brl }}</p></div>
   <div class="actions">
     <a class="button ghost" href="{{ url_for('edit_project', project_id=p.id) }}">Editar projeto</a>
     <a class="button" href="/projetos/{{ p.id }}/contrato">Gerar contrato</a>
@@ -35,9 +34,9 @@
   </div>
 </section>
 
-<section data-tab="Etapas" id="etapas" data-count="{{ stages|selectattr('status', 'equalto', 'concluída')|list|length }}/{{ stages|length }}">
+<section data-tab="Etapas" id="etapas" data-count="{{ completedStages }}/{{ stages|length }}">
   <section class="panel"><h2>Etapas</h2>
-  <div class="stages">{% for s in stages %}<details><summary>{{ s.name }} <span class="badge {{ 'ok' if s.status == 'concluída' else 'warn' if s.status == 'aguardando aprovação' else '' }}">{{ s.status }}</span></summary>
+  <div class="stages">{% for s in stages %}<details><summary>{{ s.name }} <span class="badge {% if s.status == 'concluída' %}ok{% elif s.status == 'aguardando aprovação' %}warn{% endif %}">{{ s.status }}</span></summary>
     <form method="post" action="/etapas/{{ s.id }}"><input type="hidden" name="csrf" value="{{ csrf() }}">
       <label>Situação<select name="status">{% for status in ['não iniciada','em andamento','aguardando aprovação','concluída'] %}<option {% if s.status==status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
       <label>Início<input type="date" name="started" value="{{ s.started or '' }}"></label>
@@ -73,20 +72,20 @@
     <article class="panel"><span>Receita recebida</span><strong class="num">{{ s.received|brl }}</strong></article>
     <article class="panel"><span>Custo de criação</span><strong class="num">{{ s.creation|brl }}</strong></article>
     <article class="panel"><span>Manutenção acumulada</span><strong class="num">{{ s.maintenance_to_date|brl }}</strong></article>
-    <article class="panel kpi"><span>Lucro até hoje</span><strong class="num {{ 'pos' if s.profit > 0 else 'neg' if s.profit < 0 else '' }}">{{ s.profit|brl }}</strong><small>{% if s.margin is not none %}Margem {{ s.margin|string|replace('.', ',') }}%{% else %}Sem receita ainda{% endif %}</small></article>
+    <article class="panel kpi"><span>Lucro até hoje</span><strong class="num {% if s.profit > 0 %}pos{% elif s.profit < 0 %}neg{% endif %}">{{ s.profit|brl }}</strong><small>{% if s.margin != null %}Margem {{ s.margin|string|replace('.', ',') }}%{% else %}Sem receita ainda{% endif %}</small></article>
   </div>
   <p class="section-title">Mensal</p>
   <div class="metrics">
     <article class="panel"><span>Mensalidade</span><strong class="num">{{ s.monthly_revenue|brl }}</strong></article>
     <article class="panel"><span>Custo mensal atual</span><strong class="num">{{ s.monthly_cost|brl }}</strong></article>
-    <article class="panel"><span>Lucro mensal</span><strong class="num {{ 'pos' if s.monthly_profit > 0 else 'neg' if s.monthly_profit < 0 else '' }}">{{ s.monthly_profit|brl }}</strong></article>
-    <article class="panel"><span>Payback</span><strong>{% if s.payback %}{{ s.payback.strftime('%m/%Y') }}{% elif s.spent %}Sem previsão{% else %}—{% endif %}</strong><small>{% if s.payback and s.payback_projected %}previsão pelo lucro mensal{% elif s.payback %}mês em que se pagou{% elif s.spent %}lucro mensal não cobre o saldo{% else %}nenhum custo lançado{% endif %}</small></article>
+    <article class="panel"><span>Lucro mensal</span><strong class="num {% if s.monthly_profit > 0 %}pos{% elif s.monthly_profit < 0 %}neg{% endif %}">{{ s.monthly_profit|brl }}</strong></article>
+    <article class="panel"><span>Payback</span><strong>{% if s.payback %}{{ format_month(s.payback) }}{% elif s.spent %}Sem previsão{% else %}—{% endif %}</strong><small>{% if s.payback and s.payback_projected %}previsão pelo lucro mensal{% elif s.payback %}mês em que se pagou{% elif s.spent %}lucro mensal não cobre o saldo{% else %}nenhum custo lançado{% endif %}</small></article>
   </div>
   <section class="panel"><h2>Previsto × realizado</h2>
     <div class="table"><table><tr><th></th><th class="num">Previsto (até {{ s.forecast_until }})</th><th class="num">Realizado (hoje)</th></tr>
       <tr><td>Receita</td><td class="num">{{ s.forecast_revenue|brl }}</td><td class="num">{{ s.received|brl }}</td></tr>
       <tr><td>Custos</td><td class="num">{{ s.forecast_costs|brl }}</td><td class="num">{{ s.spent|brl }}</td></tr>
-      <tr><td><strong>Lucro</strong></td><td class="num {{ 'pos' if s.forecast_profit > 0 else 'neg' if s.forecast_profit < 0 else '' }}">{{ s.forecast_profit|brl }}</td><td class="num {{ 'pos' if s.profit > 0 else 'neg' if s.profit < 0 else '' }}">{{ s.profit|brl }}</td></tr>
+      <tr><td><strong>Lucro</strong></td><td class="num {% if s.forecast_profit > 0 %}pos{% elif s.forecast_profit < 0 %}neg{% endif %}">{{ s.forecast_profit|brl }}</td><td class="num {% if s.profit > 0 %}pos{% elif s.profit < 0 %}neg{% endif %}">{{ s.profit|brl }}</td></tr>
     </table></div>
     <details class="help"><summary>Como é calculado</summary><p>Previsto usa as cobranças não canceladas do projeto e os custos até o último vencimento. Realizado usa só o que foi recebido de fato (principal + juros, sem estornos) e os custos até hoje. A manutenção conta cada mês civil em que o custo está ativo; custos anuais são divididos por 12.</p></details>
   </section>
@@ -98,7 +97,7 @@
         <form method="post" class="grid" action="{{ url_for('edit_cost', cost_id=c.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="kind" value="{{ c.kind }}">
           <label>Descrição<input name="description" value="{{ c.description }}" maxlength="200" required></label>
           <label>Categoria<input name="category" value="{{ c.category }}" list="cat-{{ c.kind }}" maxlength="80"></label>
-          <label>Valor (R$)<input name="amount" type="number" min="0" step="0.01" value="{{ '%.2f'|format(c.amount_cents / 100) }}" required></label>
+          <label>Valor (R$)<input name="amount" type="number" min="0" step="0.01" value="{{ c.amount_cents|money_input }}" required></label>
           {% if c.kind == 'manutenção' %}<label>Periodicidade<select name="period">{% for per in ['mensal','anual'] %}<option {% if c.period == per %}selected{% endif %}>{{ per }}</option>{% endfor %}</select></label>{% endif %}
           <label>{{ 'Data' if c.kind == 'criação' else 'Início' }}<input type="date" name="start_on" value="{{ c.start_on }}" required></label>
           {% if c.kind == 'manutenção' %}<label>Fim (opcional)<input type="date" name="end_on" value="{{ c.end_on or '' }}"></label>{% endif %}
@@ -112,7 +111,7 @@
     </table></div>
   </section>
 
-  {% for kind, cats in cost_categories.items() %}<datalist id="cat-{{ kind }}">{% for cat in cats %}<option value="{{ cat }}">{% endfor %}</datalist>{% endfor %}
+  {% for kind, cats in cost_categories %}<datalist id="cat-{{ kind }}">{% for cat in cats %}<option value="{{ cat }}">{% endfor %}</datalist>{% endfor %}
   <div class="cols">
     <section class="panel"><h2>Adicionar custo de criação</h2><p>Gasto único para construir o projeto: template, plugins, freelancer, imagens…</p>
       <form method="post" class="grid" action="{{ url_for('add_cost', project_id=p.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="kind" value="criação">
@@ -139,7 +138,7 @@
       </form>
     </section>
   </div>
-  {% with history = cost_history %}{% include '_change_history.html' %}{% endwith %}
+  {% set history = cost_history %}{% include '_change_history.html' %}
 </section>
 
 <section data-tab="Contratos" id="contratos" data-count="{{ contracts|length }}">
@@ -150,3 +149,4 @@
 </section>
 </div>
 {% endblock %}
+

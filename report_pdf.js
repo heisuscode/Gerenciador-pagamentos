@@ -1,0 +1,22 @@
+﻿import {PDFDocument,StandardFonts} from 'pdf-lib';import {operationalRows} from './reports.js';
+const money=value=>value===null?'não aplicável':'R$ '+(Number(value||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+async function document(title,sections){const doc=await PDFDocument.create(),regular=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);doc.setTitle(title);let page=doc.addPage([595.2756,841.8898]),y=787.9;
+ function safe(text,font){let out='';for(const c of String(text).replace(/−/g,'–').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'')){try{font.encodeText(c);out+=c;}catch{out+='?';}}return out;}
+ function write(text,{heading=false,title=false}={}){const font=heading||title?bold:regular,size=title?18:heading?14:10,leading=title?20:heading?20:12;for(const para of String(text).split('\n')){const words=safe(para,font).split(/\s+/);let line='';const lines=[];for(const word of words){let current=word;while(current && font.widthOfTextAtSize(current,size)>523){let i=1;while(i<current.length && font.widthOfTextAtSize(current.slice(0,i+1),size)<=523)i++;if(line){lines.push(line);line='';}lines.push(current.slice(0,i));current=current.slice(i);}const next=line?line+' '+current:current;if(font.widthOfTextAtSize(next,size)>523 && line){lines.push(line);line=current;}else line=next;}lines.push(line);for(const l of lines){if(y<45){page=doc.addPage([595.2756,841.8898]);y=810;}if(l)page.drawText(l,{x:title?(595.2756-font.widthOfTextAtSize(l,size))/2:36,y,size,font});y-=leading;}}if(!title && !heading)y-=6;}
+ write(title,{title:true});for(const section of sections){if(section.gap)y-=section.gap;if(section.heading)y-=10;write(section.text,{heading:section.heading});}return Buffer.from(await doc.save());}
+export async function financialPdf(f,d){const sections=[
+ {text:'Cobranças por vencimento; recebimentos por data de pagamento. Pendente é o saldo atual das cobranças selecionadas. Estornos lógicos são excluídos retroativamente. Sem juros sugeridos. Valores de cobrança não se aplicam ao filtro por forma. Recebimentos incluem pagamentos de cobranças canceladas.'},
+ {text:`Plano ID: ${f.plan_id||'todos'} · Modelo: ${f.model||'todos'} · Situação do projeto: ${f.project_status||'todas'} · Situação atual da cobrança: ${f.charge_status||'todas'}`},
+ {text:`Filtros: início ${f.start||'todos'}, fim ${f.end||'todos'}, cliente ID ${f.client_id||'todos'}, projeto ID ${f.project_id||'todos'}, forma ${f.method||'todas'}`},
+ {gap:8,text:`Previsto: ${money(d.forecast)} | Recebido: ${money(d.received)} | Pendente: ${money(d.pending)}`},{text:'Cobranças',heading:true,gap:8},
+ ...(d.charges.length?d.charges.map(c=>({text:`${c.client} · ${c.project} · ${c.kind} · ${c.due} · ${c.charge_status} · valor ${money(c.amount_cents)} · pago ${money(c.paid)} · pendente ${money(c.cancelled?0:Math.max(0,c.amount_cents-c.paid))}`})):[{text:'Nenhuma cobrança selecionada ou valores não aplicáveis ao filtro de forma.'}]),
+ {text:'Custos e lucro',heading:true},{text:`Custos de ${d.cost_period[0]} a ${d.cost_period[1]}: ${money(d.costs_total)} | Lucro (recebido − custos): ${money(d.profit)}`},...d.costs.map(c=>({text:`${c.client} · ${c.project} · criação ${money(c.creation)} · manutenção ${money(c.maintenance)}`})),{text:'Recebimentos',heading:true},
+ ...(d.payments.length?d.payments.map(p=>({text:`${p.client} · ${p.project} · ${p.kind} · ${p.paid_on} · ${p.method} · principal ${money(p.principal_cents)} · juros ${money(p.interest_cents)}`})):[{text:'Nenhum recebimento selecionado.'}])];return document('Relatório financeiro',sections);}
+export async function operationalPdf(f,d){return document('Relatório operacional',[
+ {text:'Período: cadastro do cliente, solicitação do diagnóstico e início da etapa. Registros sem data são excluídos quando há período.'},
+ {text:'Filtros de projeto, plano, modelo e situação selecionam clientes e diagnósticos pelo cliente vinculado; diagnóstico não está vinculado ao projeto. Situação de cliente afeta todos; situação de diagnóstico ou etapa só afeta o respectivo grupo.'},
+ {text:'Filtros: '+Object.entries(f).map(([k,v])=>`${k}: ${v||'todos'}`).join(' · ')},
+ {text:`Clientes ativos: ${d.active} · inativos: ${d.inactive} · diagnósticos realizados: ${d.realized} · pendentes/em análise: ${d.pending_diagnostics} · etapas: ${d.stages.length}`},
+ ...operationalRows(d).map((row,index)=>({text:row.join(' · '),gap:index===0?8:0}))]);}
+
+

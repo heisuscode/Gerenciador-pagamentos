@@ -1,23 +1,23 @@
-{% extends 'base.html' %}{% block content %}
+﻿{% extends 'base.html' %}{% block content %}
 <div class="heading">
   <div><p class="eyebrow">Financeiro</p><h1>Relatório financeiro</h1></div>
-  <div class="actions"><a class="button ghost" href="{{ url_for('operational_reports') }}">Relatórios operacionais</a><a class="button ghost" href="{{ url_for('reports_csv', **filters) }}">Baixar CSV</a><a class="button ghost" href="{{ url_for('reports_pdf', **filters) }}">Baixar PDF</a></div>
+  <div class="actions"><a class="button ghost" href="{{ url_for('operational_reports') }}">Relatórios operacionais</a><a class="button ghost" href="{{ url_for('reports_csv', filters) }}">Baixar CSV</a><a class="button ghost" href="{{ url_for('reports_pdf', filters) }}">Baixar PDF</a></div>
 </div>
-<details class="panel"{% if not request.args %} open{% endif %}><summary>Filtros</summary>
+<details class="panel"{% if not has_query %} open{% endif %}><summary>Filtros</summary>
   <form method="get" class="grid">{% include '_report_project_filters.html' %}<label>Forma de pagamento<select name="method"><option value="">Todas</option>{% for method in methods %}<option value="{{ method }}" {% if filters.method == method %}selected{% endif %}>{{ method }}</option>{% endfor %}</select></label><label>Situação atual da cobrança<select name="charge_status"><option value="">Todas exceto canceladas</option>{% for status in ['pendente','parcialmente paga','paga','atrasada','cancelada'] %}<option value="{{ status }}" {% if filters.charge_status == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label><button>Filtrar</button></form>
 </details>
 {% if filters.method %}<div class="alert warn"><div><p>Com filtro por forma, previsto e pendente ficam indisponíveis: a forma pertence ao pagamento, não à cobrança.</p></div></div>{% endif %}
 <div class="kpis">
-  <article class="panel kpi"><span class="kpi-label">Previsto</span><strong class="num">{{ data.forecast|brl if data.forecast is not none else 'Não aplicável' }}</strong></article>
+  <article class="panel kpi"><span class="kpi-label">Previsto</span><strong class="num">{{ data.forecast|brl if data.forecast != null else 'Não aplicável' }}</strong></article>
   <article class="panel kpi"><span class="kpi-label">Recebido</span><strong class="num">{{ data.received|brl }}</strong></article>
-  <article class="panel kpi"><span class="kpi-label">Pendente atual</span><strong class="num">{{ data.pending|brl if data.pending is not none else 'Não aplicável' }}</strong></article>
+  <article class="panel kpi"><span class="kpi-label">Pendente atual</span><strong class="num">{{ data.pending|brl if data.pending != null else 'Não aplicável' }}</strong></article>
   <article class="panel kpi"><span class="kpi-label">Custos</span><strong class="num">{{ data.costs_total|brl }}</strong><span class="kpi-foot"><span>{{ data.cost_period[0] }} a {{ data.cost_period[1] }}</span></span></article>
-  <article class="panel kpi"><span class="kpi-label">Lucro</span><strong class="num {{ 'pos' if data.profit and data.profit > 0 else 'neg' if data.profit and data.profit < 0 else '' }}">{{ data.profit|brl if data.profit is not none else 'Não aplicável' }}</strong><span class="kpi-foot"><span>recebido − custos</span></span></article>
+  <article class="panel kpi"><span class="kpi-label">Lucro</span><strong class="num {% if data.profit and data.profit > 0 %}pos{% elif data.profit and data.profit < 0 %}neg{% endif %}">{{ data.profit|brl if data.profit != null else 'Não aplicável' }}</strong><span class="kpi-foot"><span>recebido − custos</span></span></article>
 </div>
 <details class="help"><summary>Como os valores são calculados</summary><p>O período filtra cobranças pelo vencimento e recebimentos pela data de pagamento. Estornos lógicos são excluídos retroativamente. O pendente é o saldo atual das cobranças selecionadas; valores previstos e pendentes excluem cobranças canceladas e juros sugeridos. Recebimentos incluem principal e juros recebidos, inclusive de cobranças posteriormente canceladas.</p><p>A situação da cobrança é a atual, inclusive para recebimentos antigos; cobranças vencidas com saldo aparecem como atrasadas mesmo se parcialmente pagas. Canceladas são exibidas somente quando selecionadas e não compõem previsto ou pendente.</p></details>
 <div data-tabs>
 <section data-tab="Cobranças" id="cobrancas" data-count="{{ data.charges|length }}">
-  <section class="panel"><h2>Cobranças</h2><div class="table"><table class="sortable"><tr><th>Cliente</th><th>Projeto</th><th>Tipo</th><th>Vencimento</th><th>Situação</th><th>Previsto</th><th>Principal pago total</th><th>Pendente</th></tr>{% for c in data.charges %}<tr><td>{{ c.client }}</td><td>{{ c.project }}</td><td>{{ c.kind }}</td><td>{{ c.due }}</td><td><span class="badge {{ 'ok' if c.charge_status == 'paga' else 'danger' if c.charge_status == 'atrasada' else 'warn' if c.charge_status in ['pendente','parcialmente paga'] else '' }}">{{ c.charge_status }}</span></td><td>{{ c.amount_cents|brl }}</td><td>{{ c.paid|brl }}</td><td>{{ (0 if c.cancelled else [0,c.amount_cents-c.paid]|max)|brl }}</td></tr>{% else %}<tr><td colspan="8" class="empty">Nenhuma cobrança selecionada ou valores não aplicáveis ao filtro de forma.</td></tr>{% endfor %}</table></div></section>
+  <section class="panel"><h2>Cobranças</h2><div class="table"><table class="sortable"><tr><th>Cliente</th><th>Projeto</th><th>Tipo</th><th>Vencimento</th><th>Situação</th><th>Previsto</th><th>Principal pago total</th><th>Pendente</th></tr>{% for c in data.charges %}<tr><td>{{ c.client }}</td><td>{{ c.project }}</td><td>{{ c.kind }}</td><td>{{ c.due }}</td><td><span class="badge {% if c.charge_status == 'paga' %}ok{% elif c.charge_status == 'atrasada' %}danger{% elif c.charge_status in ['pendente','parcialmente paga'] %}warn{% endif %}">{{ c.charge_status }}</span></td><td>{{ c.amount_cents|brl }}</td><td>{{ c.paid|brl }}</td><td>{{ (0 if c.cancelled else max_value(0,c.amount_cents-c.paid))|brl }}</td></tr>{% else %}<tr><td colspan="8" class="empty">Nenhuma cobrança selecionada ou valores não aplicáveis ao filtro de forma.</td></tr>{% endfor %}</table></div></section>
 </section>
 <section data-tab="Recebimentos" id="recebimentos" data-count="{{ data.payments|length }}">
   <section class="panel"><h2>Recebimentos</h2><div class="table"><table class="sortable"><tr><th>Cliente</th><th>Projeto</th><th>Tipo</th><th>Data</th><th>Forma</th><th>Principal</th><th>Juros</th></tr>{% for p in data.payments %}<tr><td>{{ p.client }}</td><td>{{ p.project }}</td><td>{{ p.kind }}</td><td>{{ p.paid_on }}</td><td>{{ p.method }}</td><td>{{ p.principal_cents|brl }}</td><td>{{ p.interest_cents|brl }}</td></tr>{% else %}<tr><td colspan="7" class="empty">Nenhum recebimento selecionado.</td></tr>{% endfor %}</table></div></section>
@@ -26,8 +26,10 @@
   <section class="panel"><h2>Custos por projeto</h2><p class="sub">Criação pela data do lançamento; manutenção por mês ativo, de {{ data.cost_period[0] }} a {{ data.cost_period[1] }}. Sem período, considera do primeiro custo até hoje.</p>
     <div class="table"><table class="sortable"><tr><th>Cliente</th><th>Projeto</th><th class="num">Criação</th><th class="num">Manutenção</th><th class="num">Total</th></tr>{% for c in data.costs %}<tr><td>{{ c.client }}</td><td>{{ c.project }}</td><td class="num">{{ c.creation|brl }}</td><td class="num">{{ c.maintenance|brl }}</td><td class="num">{{ (c.creation + c.maintenance)|brl }}</td></tr>{% else %}<tr><td colspan="5" class="empty">Nenhum custo lançado. Lance custos na aba "Custos e lucro" de cada projeto.</td></tr>{% endfor %}
     {% if data.costs %}<tr><td colspan="4"><strong>Total</strong></td><td class="num"><strong>{{ data.costs_total|brl }}</strong></td></tr>{% endif %}</table></div>
-    {% if data.profit is none %}<div class="alert warn"><div><p>Lucro indisponível com filtro por forma de pagamento ou situação da cobrança: os custos não pertencem a um pagamento nem a uma cobrança.</p></div></div>{% endif %}
+    {% if data.profit == null %}<div class="alert warn"><div><p>Lucro indisponível com filtro por forma de pagamento ou situação da cobrança: os custos não pertencem a um pagamento nem a uma cobrança.</p></div></div>{% endif %}
   </section>
 </section>
 </div>
 {% endblock %}
+
+

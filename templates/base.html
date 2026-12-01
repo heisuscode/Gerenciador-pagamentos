@@ -1,8 +1,8 @@
-{%- set path = request.path -%}
+﻿{%- set path = request.path -%}
 {%- macro icon(name) -%}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#{{ name }}"></use></svg>{%- endmacro -%}
-{%- macro nav(href, label, ico, prefixes=(), count=0, hot=False) -%}
-{%- set active = path == href or (prefixes and path.startswith(prefixes)) -%}
-<a href="{{ href }}"{% if active %} class="active" aria-current="page"{% endif %}>{{ icon(ico) }}<span>{{ label }}</span>{% if count %}<span class="count{{ ' hot' if hot }}">{{ count }}</span>{% endif %}</a>
+{%- macro nav(href, label, ico, prefixes=[], count=0, hot=false) -%}
+{%- set active = path == href or (prefixes and is_active(path, prefixes)) -%}
+<a href="{{ href }}"{% if active %} class="active" aria-current="page"{% endif %}>{{ icon(ico) }}<span>{{ label }}</span>{% if count %}<span class="count{{ ' hot' if hot else '' }}">{{ count }}</span>{% endif %}</a>
 {%- endmacro -%}
 <!doctype html>
 <html lang="pt-BR">
@@ -19,18 +19,18 @@
 <aside>
   <a class="brand" href="/">◈ HeisusCode <small>GESTÃO</small></a>
   <nav aria-label="Principal">
-    {{ nav('/', 'Painel', 'painel', ('/painel',), nav_counts.atrasadas, True) }}
+    {{ nav('/', 'Painel', 'painel', ['/painel'], nav_counts.atrasadas, true) }}
     <span class="nav-label">Relacionamento</span>
-    {{ nav('/clientes', 'Clientes', 'clientes', ('/clientes',)) }}
-    {{ nav('/diagnosticos', 'Diagnósticos', 'diagnosticos', ('/diagnosticos',), nav_counts.diagnosticos) }}
+    {{ nav('/clientes', 'Clientes', 'clientes', ['/clientes']) }}
+    {{ nav('/diagnosticos', 'Diagnósticos', 'diagnosticos', ['/diagnosticos'], nav_counts.diagnosticos) }}
     <span class="nav-label">Projetos</span>
-    {{ nav('/projetos', 'Projetos', 'projetos', ('/projetos', '/etapas', '/contratos', '/custos', '/cancelamentos')) }}
-    {{ nav('/planos', 'Planos', 'planos', ('/planos',)) }}
+    {{ nav('/projetos', 'Projetos', 'projetos', ['/projetos', '/etapas', '/contratos', '/custos', '/cancelamentos']) }}
+    {{ nav('/planos', 'Planos', 'planos', ['/planos']) }}
     <span class="nav-label">Financeiro</span>
-    {{ nav(url_for('reports'), 'Relatórios', 'relatorios', ('/relatorios', '/cobrancas', '/pagamentos')) }}
+    {{ nav(url_for('reports'), 'Relatórios', 'relatorios', ['/relatorios', '/cobrancas', '/pagamentos']) }}
     <a href="/exportar.csv">{{ icon('exportar') }}<span>Exportar cobranças</span></a>
     <span class="nav-label">Conta</span>
-    {% if g.user and g.user.role == "admin" %}{{ nav(url_for('company_settings'), 'Configurações', 'config', ('/configuracoes', '/usuarios')) }}{% endif %}
+    {% if g.user and g.user.role == "admin" %}{{ nav(url_for('company_settings'), 'Configurações', 'config', ['/configuracoes', '/usuarios']) }}{% endif %}
     {{ nav(url_for('change_password'), 'Trocar senha', 'senha') }}
   </nav>
   <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="secondary">Sair</button></form>
@@ -56,3 +56,4 @@
 </div>
 </body>
 </html>
+

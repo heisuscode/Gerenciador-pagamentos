@@ -1,0 +1,7 @@
+﻿import test from 'node:test';import assert from 'node:assert/strict';import {openDatabase} from '../database.js';import {createProject} from '../projects.js';import {deliverProject} from '../project_actions.js';import {requestCancellation,updateCancellation,closeCancellation,cancellationContext} from '../cancellations.js';
+test('cancelamento preserva cobranças e exige encerramento confirmado',()=>{const db=openDatabase(':memory:');try{
+ db.prepare('INSERT INTO clients(name) VALUES (?)').run('Pessoa');const id=createProject(db,{client_id:'1',name:'Site',model:'aluguel',total:'200',monthly:'50',entry_due:'2025-01-01'});deliverProject(db,id,{delivered:'2025-01-31'});
+ assert.throws(()=>requestCancellation(db,id,{notice_date:'2025-02-10',desired_date:'2025-02-01',treatment:'Acordado'},1));
+ const c=requestCancellation(db,id,{notice_date:'2025-02-01',desired_date:'2025-02-15',treatment:'Acordado'},1);updateCancellation(db,c,{status:'agendado',reason:'Revisão'},1);assert.throws(()=>closeCancellation(db,c,{effective_date:'2025-02-15',reason:'fim'},1,'2025-02-20'));
+ closeCancellation(db,c,{effective_date:'2025-02-15',reason:'fim',confirm:'sim'},1,'2025-02-20');assert.equal(db.prepare('SELECT status FROM projects WHERE id=?').get(id).status,'cancelado');assert.equal(db.prepare('SELECT count(*) n FROM charges WHERE cancelled=0').get().n,14);assert.equal(cancellationContext(db,id).cancellations[0].status,'encerrado');
+ }finally{db.close();}});
