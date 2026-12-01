@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -74,6 +75,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('009_existing_projects',)).fetchone():
         migration = (ROOT / 'migrations' / '009_existing_projects.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('009_existing_projects');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('010_project_hosting',)).fetchone():
+        migration = (ROOT / 'migrations' / '010_project_hosting.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('010_project_hosting');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -356,6 +360,8 @@ def dashboard_data():
         'entrada-aguarda-inicio': ('Entrada paga sem etapa iniciada', [project_item(p) for p in entry_paid if not p['delivered'] and p['status']!='cancelado' and p['started_stages']==0]),
         'restante-pendente': ('Restante em aberto em projeto entregue', [charge_item(c) for c in open_charges if c['kind']=='restante' and any(p['id']==c['project_id'] and p['delivered'] for p in projects)]),
         'entregas-proximas': ('Entregas previstas próximas ou atrasadas', [project_item(p) | {'detail': 'Previsão: ' + p['expected']} for p in projects if p['expected'] and p['expected']<=cutoff and not p['delivered'] and p['status']!='cancelado']),
+        'renovacoes-dominio': ('Renovações de domínio próximas ou atrasadas', [project_item(p) | {'detail': p['domain_name'] + ' · renovação: ' + p['domain_renewal'] + (' · atrasada' if p['domain_renewal'] < now else ' · próxima')} for p in sorted(projects, key=lambda p: p['domain_renewal'] or '9999-12-31') if p['domain_name'] and p['domain_renewal'] and p['domain_renewal']<=cutoff and p['status']!='cancelado']),
+        'renovacoes-hospedagem': ('Renovações de hospedagem próximas ou atrasadas', [project_item(p) | {'detail': p['hosting_provider'] + ' · renovação: ' + p['hosting_renewal'] + (' · atrasada' if p['hosting_renewal'] < now else ' · próxima')} for p in sorted(projects, key=lambda p: p['hosting_renewal'] or '9999-12-31') if p['hosting_provider'] and p['hosting_renewal'] and p['hosting_renewal']<=cutoff and p['status']!='cancelado']),
         'contratos': ('Contratos enviados ou aguardando assinatura', [{'label': c['client'] + ' · ' + c['project'], 'detail': c['status'] + ' · versão ' + str(c['version']), 'url': url_for('contract_detail', contract_id=c['id'])} for c in contracts]),
         'cancelamentos': ('Cancelamentos em aberto', [{'label': c['project'], 'detail': c['status'] + ' · data desejada: ' + c['desired_date'], 'url': url_for('cancellation', project_id=c['project_id'])} for c in cancellations]),
     }
@@ -424,6 +430,18 @@ def checked_url(value):
         except ValueError:
             abort(400, 'Link inválido')
     return value
+
+def checked_domain(value):
+    value = value.strip().rstrip('.')
+    if not value: return ''
+    try:
+        domain = value.encode('idna').decode('ascii').lower()
+    except UnicodeError:
+        abort(400, 'Domínio inválido')
+    labels = domain.split('.')
+    if len(domain) > 253 or len(labels) < 2 or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in labels):
+        abort(400, 'Informe apenas um domínio válido, sem protocolo ou caminho')
+    return domain
 
 def record_change(kind, item, reason, changes):
     audit(kind, json.dumps({'id': item['id'], 'usuario_id': session['user_id'], 'motivo': reason,
@@ -702,6 +720,8 @@ def project_conditions(project_id):
 
 @app.route('/projetos/<int:project_id>/editar', methods=['GET', 'POST'])
 def edit_project(project_id):
+    if request.method == 'POST':
+        db().execute('BEGIN IMMEDIATE')
     item = row('SELECT * FROM projects WHERE id=?', (project_id,))
     if request.method == 'POST':
         name = request.form.get('name', '').strip()
@@ -714,7 +734,17 @@ def edit_project(project_id):
             changes[key] = request.form.get(key, '').strip()
         for key in ('site', 'repo'):
             changes[key] = checked_url(request.form.get(key, ''))
-        db().execute('UPDATE projects SET name=:name,expected=:expected,description=:description,kind=:kind,notes=:notes,site=:site,repo=:repo WHERE id=:id', {**changes, 'id': project_id})
+        domain = checked_domain(request.form.get('domain_name', item['domain_name'] or ''))
+        provider = request.form.get('hosting_provider', item['hosting_provider'] or '').strip()
+        if len(provider) > 200: abort(400, 'Nome de hospedagem muito longo')
+        changes['domain_name'] = domain or None
+        changes['hosting_provider'] = provider or None
+        for key in ('domain_renewal', 'hosting_renewal'):
+            raw = request.form.get(key, item[key] or '').strip()
+            changes[key] = iso(raw) if raw else None
+        if changes['domain_renewal'] and not domain: abort(400, 'Informe o domínio para registrar a renovação')
+        if changes['hosting_renewal'] and not provider: abort(400, 'Informe a hospedagem para registrar a renovação')
+        db().execute('UPDATE projects SET name=:name,expected=:expected,description=:description,kind=:kind,notes=:notes,site=:site,repo=:repo,domain_name=:domain_name,domain_renewal=:domain_renewal,hosting_provider=:hosting_provider,hosting_renewal=:hosting_renewal WHERE id=:id', {**changes, 'id': project_id})
         record_change('projeto corrigido', item, reason, changes)
         db().commit()
         return redirect(url_for('edit_project', project_id=project_id))
@@ -1003,7 +1033,7 @@ def report_filters(args):
 
 CHARGE_STATUS = "CASE WHEN c.cancelled=1 THEN 'cancelada' WHEN coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0)>=c.amount_cents THEN 'paga' WHEN c.due<date('now','localtime') THEN 'atrasada' WHEN coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0)>0 THEN 'parcialmente paga' ELSE 'pendente' END"
 
-def project_conditions(filters):
+def report_project_conditions(filters):
     where, params = [], []
     for key, column in (('project_id', 'p.id'), ('plan_id', 'p.plan_id'), ('model', 'p.model'), ('project_status', 'p.status')):
         if filters[key]:
@@ -1014,7 +1044,7 @@ def project_conditions(filters):
 def financial_report(filters):
     if any(filters[k] for k in ('client_status', 'diagnostic_status', 'stage_status')):
         abort(400, 'Filtro operacional não se aplica ao relatório financeiro')
-    where, params = project_conditions(filters)
+    where, params = report_project_conditions(filters)
     if filters['client_id']:
         where.append('cl.id=?')
         params.append(filters['client_id'])
@@ -1107,7 +1137,7 @@ def reports_pdf():
 def operational_report(filters):
     if filters['method'] or filters['charge_status']:
         abort(400, 'Filtro financeiro não se aplica ao relatório operacional')
-    project_where, project_args = project_conditions(filters)
+    project_where, project_args = report_project_conditions(filters)
     client_where, client_args = [], []
     if filters['client_id']:
         client_where.append('cl.id=?')

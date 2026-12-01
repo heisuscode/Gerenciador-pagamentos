@@ -169,10 +169,11 @@ def test_upgrade_existing_database(tmp_path):
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 9
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 10
         old_payment = db().execute('SELECT interest_cents,interest_rate_pct,interest_calculated_on FROM payments').fetchone()
         assert old_payment[:] == (100, None, None)
         assert db().execute('SELECT imported,import_key FROM projects').fetchone()[:] == (0, None)
+        assert db().execute('SELECT domain_name,domain_renewal,hosting_provider,hosting_renewal FROM projects').fetchone()[:] == (None, None, None, None)
         assert db().execute('SELECT count(*) FROM active_payments').fetchone()[0] == 1
         assert db().execute('SELECT daily_rate_pct FROM finance_settings').fetchone()[0] == '5'
         legacy = db().execute('SELECT approval,checklist,approval_state,approval_date,approval_by FROM stages').fetchone()
@@ -654,3 +655,50 @@ def test_import_existing_and_future_conditions(client, monkeypatch):
     assert post(client, '/projetos/1/condicoes', **later).status_code == 409
     with app.app_context():
         assert db().execute("SELECT amount_cents FROM charges WHERE id=2").fetchone()[0] == 16000
+
+def test_project_hosting_renewal_alerts_and_report_function(client, monkeypatch):
+    import app as module
+    import json
+    class FixedDate(date):
+        @classmethod
+        def today(cls): return cls(2025, 1, 15)
+    monkeypatch.setattr(module, 'date', FixedDate)
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Cliente teste')
+    post(client, '/projetos', client_id='1', name='Projeto', model='venda', total='200', monthly='0', entry_due='2025-01-01')
+    assert client.post('/projetos/1/editar', data={'name': 'Projeto', 'reason': 'Teste'}).status_code == 403
+    assert post(client, '/projetos/1/editar', name='Projeto', reason='Teste', domain_name='https://exemplo.com/caminho').status_code == 400
+    assert post(client, '/projetos/1/editar', name='Projeto', reason='Teste', domain_name='exemplo.com', domain_renewal='2025-02-30').status_code == 400
+    assert post(client, '/projetos/1/editar', name='Projeto', reason='Teste', hosting_renewal='2025-01-20').status_code == 400
+    assert post(client, '/projetos/1/editar', name='Projeto', reason='', domain_name='exemplo.com').status_code == 400
+    values = dict(name='Projeto', reason='Cadastro de serviço', domain_name='EXEMPLO.com.br', domain_renewal='2025-01-10', hosting_provider='Provedor teste', hosting_renewal='2025-01-22')
+    assert post(client, '/projetos/1/editar', **values).status_code == 302
+    assert 'exemplo.com.br' in client.get('/projetos/1').get_data(as_text=True)
+    assert 'Cadastro de serviço' in client.get('/projetos/1/editar').get_data(as_text=True)
+    with app.app_context():
+        p = db().execute('SELECT * FROM projects WHERE id=1').fetchone()
+        assert (p['domain_name'], p['domain_renewal'], p['hosting_provider'], p['hosting_renewal']) == ('exemplo.com.br', '2025-01-10', 'Provedor teste', '2025-01-22')
+        history = json.loads(db().execute("SELECT details FROM audit WHERE event='projeto corrigido' ORDER BY id DESC").fetchone()[0])
+        assert history['anterior']['domain_name'] is None and history['novo']['domain_name'] == 'exemplo.com.br'
+    with app.test_request_context('/'):
+        groups = module.dashboard_data()['groups']
+        assert len(groups['renovacoes-dominio'][1]) == 1 and 'atrasada' in groups['renovacoes-dominio'][1][0]['detail']
+        assert len(groups['renovacoes-hospedagem'][1]) == 1 and 'próxima' in groups['renovacoes-hospedagem'][1][0]['detail']
+    assert client.get('/painel/renovacoes-dominio').status_code == 200
+    assert client.get('/projetos/1/condicoes').status_code == 200
+    assert client.get('/relatorios').status_code == 200
+    assert client.get('/relatorios/operacionais').status_code == 200
+    assert post(client, '/configuracoes/alertas', advance_days='0', reason='Teste').status_code == 302
+    with app.test_request_context('/'):
+        groups = module.dashboard_data()['groups']
+        assert len(groups['renovacoes-dominio'][1]) == 1 and len(groups['renovacoes-hospedagem'][1]) == 0
+    assert post(client, '/projetos/1/editar', name='Projeto', reason='Outro dado').status_code == 302
+    with app.app_context():
+        assert db().execute('SELECT domain_name FROM projects').fetchone()[0] == 'exemplo.com.br'
+        db().execute("UPDATE projects SET status='cancelado' WHERE id=1")
+        db().commit()
+    with app.test_request_context('/'):
+        assert not module.dashboard_data()['groups']['renovacoes-dominio'][1]
+    assert module.project_conditions is not module.report_project_conditions
