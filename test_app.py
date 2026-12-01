@@ -808,3 +808,47 @@ def test_diagnostics_fields_validation_search_and_history(client):
     assert client.get('/diagnosticos?status=x').status_code == 400
     assert client.get('/diagnosticos?realized=x').status_code == 400
     assert client.get('/diagnosticos?q=' + ('a' * 201)).status_code == 400
+
+
+def test_charge_whatsapp_and_explicit_cancellation(client):
+    assert client.get('/cobrancas/1/whatsapp').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Pessoa teste', whatsapp='+5511999999999')
+    post(client, '/projetos', client_id='1', name='Projeto teste', model='venda', total='200', monthly='0', entry_due='2020-01-01')
+    page = client.get('/cobrancas/1/whatsapp')
+    assert page.status_code == 200 and b'Projeto teste' in page.data and b'2020-01-01' in page.data
+    assert client.post('/cobrancas/1/whatsapp', data={'number':'5511999999999','message':'teste'}).status_code == 403
+    assert post(client, '/cobrancas/1/whatsapp', number='123', message='teste').status_code == 400
+    response = post(client, '/cobrancas/1/whatsapp', number='+5511999999999', message='Olá & teste')
+    assert b'https://wa.me/5511999999999?text=Ol%C3%A1%20%26%20teste' in response.data
+    assert b'/cobrancas/1/whatsapp' in client.get('/painel/atrasadas').data
+    assert post(client, '/cobrancas/1/cancelar', reason='teste', confirm='sim').status_code == 409
+    with app.app_context():
+        db().execute("UPDATE projects SET status='cancelado' WHERE id=1")
+        db().commit()
+    assert client.post('/cobrancas/1/cancelar', data={'reason':'teste','confirm':'sim'}).status_code == 403
+    assert post(client, '/cobrancas/1/cancelar', reason='', confirm='sim').status_code == 400
+    assert post(client, '/usuarios', email='member2@example.test', password='senha longa de membro', password_confirm='senha longa de membro', role='membro').status_code == 302
+    member = app.test_client()
+    member.get('/login')
+    post(member, '/login', email='member2@example.test', password='senha longa de membro')
+    member.get('/')
+    assert post(member, '/cobrancas/1/cancelar', reason='teste', confirm='sim').status_code == 403
+    assert b'entrada' in client.get('/relatorios.csv').data
+    assert post(client, '/cobrancas/1/cancelar', reason='fim do projeto', confirm='sim').status_code == 302
+    assert b'entrada' not in client.get('/relatorios.csv').data
+    assert b'entrada' in client.get('/relatorios.csv?charge_status=cancelada').data
+    assert b'/cobrancas/1/whatsapp' not in client.get('/painel/atrasadas').data
+    assert client.get('/cobrancas/1/whatsapp').status_code == 409
+    with app.app_context():
+        assert db().execute('SELECT cancelled FROM charges WHERE id=1').fetchone()[0] == 1
+        assert db().execute("SELECT count(*) FROM audit WHERE event='cobrança cancelada'").fetchone()[0] == 1
+        db().execute("INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (1,'restante',10000,'2020-01-02')")
+        db().execute("INSERT INTO payments(charge_id,principal_cents,paid_on,method) VALUES (2,100,'2020-01-03','Pix')")
+        db().execute("INSERT INTO payment_voids(payment_id,reason,user_id) VALUES (1,'correção',1)")
+        db().commit()
+    assert post(client, '/cobrancas/2/cancelar', reason='teste', confirm='sim').status_code == 409
+    with app.app_context():
+        assert db().execute('SELECT cancelled FROM charges WHERE id=2').fetchone()[0] == 0

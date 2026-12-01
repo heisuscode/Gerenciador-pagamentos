@@ -334,7 +334,7 @@ def dashboard_data():
     received = db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM active_payments WHERE paid_on>=? AND paid_on<=?', (start.isoformat(),end.isoformat())).fetchone()[0]
     open_charges = [c for c in charges if c['balance'] > 0]
     def charge_item(c):
-        return {'label': c['client'] + ' · ' + c['project'] + ' · ' + c['kind'], 'detail': c['due'] + ' · ' + app.jinja_env.filters['brl'](c['balance']), 'url': url_for('charge', charge_id=c['id'])}
+        return {'label': c['client'] + ' · ' + c['project'] + ' · ' + c['kind'], 'detail': c['due'] + ' · ' + app.jinja_env.filters['brl'](c['balance']), 'url': url_for('charge', charge_id=c['id']), 'whatsapp_url': url_for('charge_whatsapp', charge_id=c['id'])}
     def project_item(p):
         return {'label': p['client'] + ' · ' + p['name'], 'detail': p['status'] + ' · etapas concluídas: ' + str(p['done_stages']) + '/' + str(p['total_stages']), 'url': url_for('project', project_id=p['id'])}
     def diagnosis_item(d):
@@ -939,11 +939,43 @@ def deliver(project_id):
             db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (project_id,'mensalidade',p['monthly_cents'],due_date.isoformat()))
     audit('entrega registrada', str(project_id)); db().commit(); return redirect(url_for('project',project_id=project_id))
 
+@app.route('/cobrancas/<int:charge_id>/whatsapp', methods=['GET', 'POST'])
+def charge_whatsapp(charge_id):
+    c = row("SELECT c.*,p.name project,cl.id client_id,cl.name client,cl.whatsapp,cl.phone,c.amount_cents-coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) balance FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.id=?", (charge_id,))
+    if c['cancelled'] or c['balance'] <= 0: abort(409, 'Cobrança sem saldo em aberto')
+    number = c['whatsapp'] or c['phone'] or ''
+    message = f"Olá, {c['client']}! Referente ao projeto {c['project']}, cobrança {c['kind']}, vencimento {c['due']}, saldo principal em aberto: {app.jinja_env.filters['brl'](c['balance'])}."
+    link = None
+    if request.method == 'POST':
+        number = checked_phone(request.form.get('number', ''))
+        digits = ''.join(ch for ch in number if ch in '0123456789')
+        message = request.form.get('message', '').strip()
+        if not 12 <= len(digits) <= 15 or digits.startswith('0') or not message or len(message) > 2000 or any(ord(ch) < 32 and ch not in '\r\n\t' for ch in message):
+            abort(400, 'Informe número internacional sem zeros à esquerda e mensagem válida')
+        link = 'https://wa.me/' + digits + '?' + urlencode({'text': message}, quote_via=quote)
+    return render_template('charge_whatsapp.html', c=c, number=number, message=message, link=link)
+
+@app.post('/cobrancas/<int:charge_id>/cancelar')
+@admin_required
+def cancel_charge(charge_id):
+    reason = request.form.get('reason', '').strip()
+    if not reason or len(reason) > 2000 or request.form.get('confirm') != 'sim': abort(400, 'Confirmação e motivo obrigatórios')
+    db().execute('BEGIN IMMEDIATE')
+    actor = db().execute("SELECT id FROM users WHERE id=? AND active=1 AND role='admin' AND session_version=?", (g.user['id'], session.get('session_version'))).fetchone()
+    if not actor: abort(403)
+    c = row('SELECT c.*,p.status project_status FROM charges c JOIN projects p ON p.id=c.project_id WHERE c.id=?', (charge_id,))
+    if c['project_status'] != 'cancelado' or c['cancelled'] or c['amount_cents'] <= 0: abort(409, 'Cobrança não elegível para cancelamento')
+    if db().execute('SELECT 1 FROM payments WHERE charge_id=?', (charge_id,)).fetchone(): abort(409, 'Há pagamento registrado, inclusive estornado; tratamento manual necessário')
+    db().execute('UPDATE charges SET cancelled=1 WHERE id=?', (charge_id,))
+    audit('cobrança cancelada', json.dumps({'cobranca_id': charge_id, 'usuario_id': actor['id'], 'motivo': reason}, ensure_ascii=False))
+    db().commit()
+    return redirect(url_for('charge', charge_id=charge_id))
+
 @app.route('/cobrancas/<int:charge_id>', methods=['GET','POST'])
 def charge(charge_id):
     if request.method == 'POST':
         db().execute('BEGIN IMMEDIATE')
-    c = row('SELECT c.*,p.name project FROM charges c JOIN projects p ON p.id=c.project_id WHERE c.id=?', (charge_id,))
+    c = row('SELECT c.*,p.name project,p.status project_status FROM charges c JOIN projects p ON p.id=c.project_id WHERE c.id=?', (charge_id,))
     pays = db().execute('SELECT p.*,v.id void_id,v.reason void_reason,v.user_id void_user_id,v.created_at void_created_at FROM payments p LEFT JOIN payment_voids v ON v.payment_id=p.id WHERE p.charge_id=? ORDER BY p.paid_on,p.id', (charge_id,)).fetchall()
     active_pays = [p for p in pays if p['void_id'] is None]
     balance = c['amount_cents'] - sum(x['principal_cents'] for x in active_pays)

@@ -66,3 +66,6 @@ O cadastro de clientes inclui WhatsApp, endereço, Instagram, site atual, área 
 - Datas aparecem no formato ISO e usam a data local do servidor, não fuso configurado. Falta verificação visual responsiva e de acessibilidade. Há funcionalidades e campos das seções 1–20 ainda ausentes.
 - O painel usa estados registrados manualmente; o status do projeto não muda automaticamente após pagamentos ou etapas. Alertas de renovação dependem de datas informadas manualmente. A soma de aluguéis ativos é uma estimativa baseada nos projetos entregues e não cancelados, sem calendário automático de renovação de cobranças.
 - Sem roteiro de deploy nem dados demonstrativos; uso em Vercel não é compatível com este SQLite local. Proteja e faça backup do banco local com mecanismo apropriado, incluindo dados pessoais.
+
+
+Cobranças em aberto oferecem preparo de mensagem editável para WhatsApp, inclusive nos alertas. O saldo informado é apenas principal; juros são revisados manualmente. O link não envia mensagens. Administradores podem cancelar explicitamente cobranças sem pagamentos de projetos cancelados, com confirmação e motivo auditado; qualquer pagamento, mesmo estornado, exige tratamento manual. A cobrança permanece no histórico e não integra valores pendentes.
