@@ -81,6 +81,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('011_clients_diagnostics',)).fetchone():
         migration = (ROOT / 'migrations' / '011_clients_diagnostics.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('011_clients_diagnostics');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('012_company_settings',)).fetchone():
+        migration = (ROOT / 'migrations' / '012_company_settings.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('012_company_settings');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -311,6 +314,32 @@ def user_status(user_id):
     audit('usuário alterado', json.dumps({'usuario_id': user_id, 'administrador_id': g.user['id'], 'ativo': int(state)}, ensure_ascii=False))
     db().commit()
     return redirect(url_for('users'))
+
+COMPANY_FIELDS = {'name': 'Nome ou razão social', 'document': 'CPF/CNPJ', 'responsible': 'Responsável', 'address': 'Endereço', 'city_forum': 'Cidade/foro', 'email': 'E-mail', 'phone': 'WhatsApp/telefone', 'website': 'Site', 'payment_instructions': 'Instruções de pagamento'}
+
+@app.route('/configuracoes/empresa', methods=['GET', 'POST'])
+@admin_required
+def company_settings():
+    company = row('SELECT * FROM company_settings WHERE id=1')
+    if request.method == 'POST':
+        values = {k: request.form.get(k, '').strip() for k in COMPANY_FIELDS}
+        for key, value in values.items():
+            limit = 2000 if key == 'payment_instructions' else 1000 if key == 'address' else 254
+            if len(value) > limit or any(ord(ch) < 32 and ch not in '\n\r\t' for ch in value): abort(400, 'Campo inválido ou muito longo')
+        if values['email'] and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', values['email']): abort(400, 'E-mail inválido')
+        values['phone'] = checked_phone(values['phone'])
+        values['website'] = checked_url(values['website'])
+        if values['website'] and urlsplit(values['website']).scheme != 'https': abort(400, 'Site deve usar HTTPS')
+        db().execute('BEGIN IMMEDIATE')
+        actor = db().execute("SELECT id FROM users WHERE id=? AND active=1 AND role='admin' AND session_version=?", (g.user['id'], session.get('session_version'))).fetchone()
+        if not actor: abort(403)
+        old = row('SELECT * FROM company_settings WHERE id=1')
+        changed = [k for k in COMPANY_FIELDS if old[k] != values[k]]
+        db().execute('UPDATE company_settings SET ' + ','.join(k+'=:'+k for k in COMPANY_FIELDS) + ' WHERE id=1', values)
+        if changed: audit('configuração da empresa alterada', json.dumps({'usuario_id': actor['id'], 'campos': changed}, ensure_ascii=False))
+        db().commit()
+        return redirect(url_for('company_settings'))
+    return render_template('company_settings.html', company=company, fields=COMPANY_FIELDS)
 
 @app.get('/')
 def dashboard():
@@ -1016,21 +1045,34 @@ def void_payment(payment_id):
 
 @app.route('/projetos/<int:project_id>/contrato', methods=['GET','POST'])
 def contract(project_id):
-    p = row('SELECT p.*,c.name client,c.company,c.document,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?', (date.today().isoformat(),project_id))
+    p = row('SELECT p.*,c.name client,c.company,c.document,c.address client_address,c.email client_email,c.phone client_phone,c.whatsapp client_whatsapp,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?', (date.today().isoformat(),project_id))
     if request.method == 'POST':
         body=request.form.get('body','').strip()
         if not body: abort(400)
         version=db().execute('SELECT coalesce(max(version),0)+1 FROM contracts WHERE project_id=?',(project_id,)).fetchone()[0]
         db().execute('INSERT INTO contracts(project_id,version,body) VALUES (?,?,?)',(project_id,version,body)); audit('contrato criado',str(project_id)); db().commit(); return redirect(url_for('project',project_id=project_id))
-    template = f"MINUTA PARA REVISÃO JURÍDICA\n\nCONTRATANTE: {p['client']}, {p['company'] or ''}, CPF/CNPJ: {p['document'] or '[preencher]'}\nCONTRATADA: HeisusCode, [preencher identificação e endereço]\n\nOBJETO: {p['name']} — {p['description'] or '[detalhar entregas]'}\nModelo: {p['model']}. Investimento: R$ {p['total_cents']/100:.2f}. Entrada: R$ {p['entry_cents']/100:.2f}. Restante: R$ {(p['total_cents']-p['entry_cents'])/100:.2f}.\nMensalidade acordada: R$ {p['effective_monthly']/100:.2f}. O período mensal começa na entrega.\n\n[Preencher prazo, serviços, vencimento, responsabilidades, domínio, hospedagem, suporte, direitos, cancelamento e condições acordadas.]\n\n[Local, data e assinaturas]"
-    if p['plan_name']:
-        plan_text = f"\nPlano contratado: {p['plan_name']}. Prazo de referência: {p['plan_deadline'] or '[preencher]'}.\nServiços contratados: {p['contracted_services'] or '[preencher]'}.\n"
-        template = template.replace('\n\n[Preencher prazo', plan_text + '\n[Preencher prazo', 1)
+    company = row('SELECT * FROM company_settings WHERE id=1')
+    missing = ['Empresa: ' + label for key, label in COMPANY_FIELDS.items() if not company[key]]
+    client_labels = {'client':'nome', 'company':'empresa', 'document':'CPF/CNPJ', 'client_address':'endereço', 'client_email':'e-mail', 'client_phone':'telefone', 'client_whatsapp':'WhatsApp'}
+    missing += ['Cliente: ' + label for key, label in client_labels.items() if not p[key]]
+    def value(v): return str(v) if v else '[preencher]'
+    template = f"""MINUTA OPERACIONAL — REVISÃO JURÍDICA NECESSÁRIA
+
+CONTRATANTE: {value(p['client'])}; empresa: {value(p['company'])}; CPF/CNPJ: {value(p['document'])}; endereço: {value(p['client_address'])}; e-mail: {value(p['client_email'])}; telefone: {value(p['client_phone'])}; WhatsApp: {value(p['client_whatsapp'])}.
+CONTRATADA: {value(company['name'])}; CPF/CNPJ: {value(company['document'])}; responsável: {value(company['responsible'])}; endereço: {value(company['address'])}; cidade/foro: {value(company['city_forum'])}; e-mail: {value(company['email'])}; telefone/WhatsApp: {value(company['phone'])}; site: {value(company['website'])}.
+
+OBJETO: {p['name']} — {value(p['description'])}. Tipo: {value(p['kind'])}. Modelo: {p['model']}. Previsão de entrega: {value(p['expected'])}; entrega registrada: {value(p['delivered'])}; primeiro vencimento: {value(p['first_due'])}.
+Plano contratado: {value(p['plan_name'])}; prazo de referência: {value(p['plan_deadline'])}; serviços contratados: {value(p['contracted_services'])}; valor inicial de referência: {app.jinja_env.filters['brl'](p['plan_initial_cents']) if p['plan_initial_cents'] is not None else '[preencher]'}; mensalidade de referência: {app.jinja_env.filters['brl'](p['plan_monthly_cents']) if p['plan_monthly_cents'] is not None else '[preencher]'}.
+Investimento: {app.jinja_env.filters['brl'](p['total_cents'])}; entrada: {app.jinja_env.filters['brl'](p['entry_cents'])}; restante: {app.jinja_env.filters['brl'](p['total_cents']-p['entry_cents'])}; mensalidade acordada atual: {app.jinja_env.filters['brl'](p['effective_monthly'])}. Taxa de juros configurada: {current_daily_rate()}% ao dia, sujeita a revisão jurídica e confirmação das condições contratuais.
+Instruções de pagamento informativas: {value(company['payment_instructions'])}.
+
+[Revisar prazo, serviços, vencimentos, responsabilidades, domínio, hospedagem, suporte, direitos, cancelamento e condições acordadas.]
+[Local, data e assinaturas]"""
     copy_id = request.args.get('copiar', type=int)
     if copy_id:
         previous = row('SELECT body FROM contracts WHERE id=? AND project_id=?', (copy_id, project_id))
         template = previous['body']
-    return render_template('contract.html', p=p, body=template)
+    return render_template('contract.html', p=p, body=template, missing=missing, copying=bool(copy_id))
 
 @app.get('/contratos/<int:contract_id>/pdf')
 def contract_pdf(contract_id):

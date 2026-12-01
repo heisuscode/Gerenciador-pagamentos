@@ -173,7 +173,7 @@ def test_upgrade_existing_database(tmp_path):
         assert db().execute('SELECT whatsapp,address,instagram,website,business_area FROM clients').fetchone()[:] == (None, None, None, None, None)
         assert db().execute('SELECT status,responsible,whatsapp,analyzed_url FROM diagnostics').fetchone()[:] == ('pendente', None, None, None)
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 11
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 12
         old_payment = db().execute('SELECT interest_cents,interest_rate_pct,interest_calculated_on FROM payments').fetchone()
         assert old_payment[:] == (100, None, None)
         assert db().execute('SELECT imported,import_key FROM projects').fetchone()[:] == (0, None)
@@ -852,3 +852,39 @@ def test_charge_whatsapp_and_explicit_cancellation(client):
     assert post(client, '/cobrancas/2/cancelar', reason='teste', confirm='sim').status_code == 409
     with app.app_context():
         assert db().execute('SELECT cancelled FROM charges WHERE id=2').fetchone()[0] == 0
+
+
+def test_company_settings_and_new_contract_snapshot(client):
+    assert client.get('/configuracoes/empresa').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    assert client.post('/configuracoes/empresa', data={'name': 'Teste'}).status_code == 403
+    assert post(client, '/configuracoes/empresa', email='errado').status_code == 400
+    assert post(client, '/configuracoes/empresa', website='http://example.test').status_code == 400
+    assert post(client, '/configuracoes/empresa', phone='123').status_code == 400
+    fields = dict(name='Empresa Exemplo', document='123', responsible='Responsável Exemplo', address='Rua Exemplo', city_forum='Cidade Exemplo', email='empresa@example.test', phone='+5511999999999', website='https://example.test', payment_instructions='Pix: confira dados')
+    assert post(client, '/configuracoes/empresa', **fields).status_code == 302
+    with app.app_context():
+        details = db().execute("SELECT details FROM audit WHERE event='configuração da empresa alterada'").fetchone()[0]
+        assert 'payment_instructions' in details and 'Pix: confira dados' not in details
+    post(client, '/clientes', name='Cliente Exemplo')
+    post(client, '/projetos', client_id='1', name='Projeto Exemplo', model='venda', total='200', monthly='0', entry_due='2025-01-01')
+    page = client.get('/projetos/1/contrato')
+    assert b'Empresa Exemplo' in page.data and b'Pix: confira dados' in page.data
+    assert b'Cliente: CPF/CNPJ' in page.data and b'Cliente: endere' in page.data
+    assert b'5% ao dia' in page.data and b'REVIS' in page.data
+    assert post(client, '/projetos/1/contrato', body='Minuta anterior imutável').status_code == 302
+    fields['name'] = 'Empresa Alterada'
+    assert post(client, '/configuracoes/empresa', **fields).status_code == 302
+    assert b'Empresa Alterada' in client.get('/projetos/1/contrato').data
+    assert 'Minuta anterior imutável' in client.get('/projetos/1/contrato?copiar=1').get_data(as_text=True)
+    with app.app_context():
+        assert db().execute('SELECT body FROM contracts WHERE id=1').fetchone()[0] == 'Minuta anterior imutável'
+    assert post(client, '/usuarios', email='member3@example.test', password='senha longa de membro', password_confirm='senha longa de membro', role='membro').status_code == 302
+    member = app.test_client()
+    member.get('/login')
+    post(member, '/login', email='member3@example.test', password='senha longa de membro')
+    member.get('/')
+    assert member.get('/configuracoes/empresa').status_code == 403
+    assert post(member, '/configuracoes/empresa', **fields).status_code == 403

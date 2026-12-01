@@ -69,3 +69,6 @@ O cadastro de clientes inclui WhatsApp, endereço, Instagram, site atual, área 
 
 
 Cobranças em aberto oferecem preparo de mensagem editável para WhatsApp, inclusive nos alertas. O saldo informado é apenas principal; juros são revisados manualmente. O link não envia mensagens. Administradores podem cancelar explicitamente cobranças sem pagamentos de projetos cancelados, com confirmação e motivo auditado; qualquer pagamento, mesmo estornado, exige tratamento manual. A cobrança permanece no histórico e não integra valores pendentes.
+
+
+Administradores podem configurar dados cadastrais da contratada e instruções informativas de pagamento em Empresa. Não inclua senhas, tokens ou segredos. Alterações registram usuário e nomes dos campos alterados, sem valores. Novas minutas sugerem dados atuais da empresa, cliente e projeto, plano capturado e taxa de juros configurada; avisos identificam dados cadastrais vazios. Versões anteriores não são alteradas. A minuta é editável e exige revisão jurídica; a taxa configurada não comprova sua legalidade ou que foi contratada. Uma cópia de versão anterior conserva seu texto.

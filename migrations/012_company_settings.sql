@@ -1,0 +1,2 @@
+CREATE TABLE company_settings(id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL DEFAULT '', document TEXT NOT NULL DEFAULT '', responsible TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '', city_forum TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '', payment_instructions TEXT NOT NULL DEFAULT '');
+INSERT INTO company_settings(id) VALUES (1);
