@@ -1,0 +1,35 @@
+# HeisusCode Gestão — versão inicial local
+
+Aplicação local em Flask e SQLite. A versão entregue é parcial e **não está pronta para produção nem publicação**. Use somente dados de teste até revisão de segurança, backups e funcionalidades pendentes.
+
+## Iniciar
+
+Python 3.11+; recomenda-se ambiente virtual. No PowerShell, dentro desta pasta:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+$env:HEISUS_SECRET = 'substitua-por-segredo-aleatorio-com-32-caracteres-ou-mais'
+python admin.py
+python app.py
+```
+
+Gere um segredo único e aleatório fora do código (por exemplo `python -c "import secrets; print(secrets.token_urlsafe(48))"`), mantenha-o privado e configure-o sempre que iniciar. Crie o primeiro administrador interativamente; não há cadastro público nem credencial padrão. O servidor escuta somente em `127.0.0.1:5050`. O banco fica em `instance/gestao.sqlite3` ou em `HEISUS_DB`. Não exponha o servidor de desenvolvimento à rede. Para produção são necessários servidor apropriado, HTTPS, armazenamento e gestão de segredos, controle de acesso, backups testados e avaliação de segurança. HTTPS exige `HEISUS_HTTPS=1` para cookies seguros.
+
+Testes: `python -m pytest -q` (banco temporário). Nunca coloque banco, segredos ou PDFs privados em repositório público. A migração inicial é `schema.sql`; alterações futuras de esquema precisam de migrações versionadas.
+
+## Implementado
+
+Autenticação local com senha em hash, sessão, proteção CSRF e rotas protegidas; cadastro e busca de clientes; registro de diagnósticos; projetos e cinco etapas; entrada editável com padrão de 50%; pagamento parcial; entrega gera restante e 12 mensalidades para aluguel; cálculo de juros simples sobre saldos por período, com registro opcional de juros efetivamente recebidos; versões de minuta e PDF; links externos para assinatura e validação; CSV de cobranças. Valores são armazenados em centavos. Sem envio automático.
+
+## Limitações e trabalho pendente
+
+- Não há recuperação de senha por e-mail, gestão de outros usuários, limitação de tentativas, segundo fator ou auditoria de segurança completa. Não implantar na internet.
+- Clientes podem ser editados e arquivados com motivo e dados anteriores no registro de auditoria. Não há edição de projetos e diagnósticos, nem correção de entrega/pagamentos; o histórico não substitui uma trilha de auditoria completa. Status dos projetos não é atualizado automaticamente por pagamentos ou etapas.
+- O primeiro vencimento padrão é um mês após a entrega, mas a interface não o pré-visualiza; pode ser informado manualmente. Gera apenas 12 cobranças, sem renovação automática, correção futura ou cancelamento. O dia original é o do primeiro vencimento informado.
+- Juros sugeridos usam 5% fixos ao dia até a data atual. O cálculo acompanha principal parcial e desconta juros registrados como recebidos; não usar como valor definitivo sem conferência. A taxa de 5% ao dia e demais cláusulas precisam de revisão jurídica antes de qualquer cobrança ou contrato.
+- Contratos são minutas básicas, sem preenchimento completo, validação de dados obrigatórios, anexo de PDF assinado, registro de status de assinatura, confirmação oficial ou conservação binária do PDF. O PDF é gerado da versão de texto; verifique a apresentação de caracteres.
+- Planos, configurações, logo, tema claro, cancelamentos, relatórios completos, filtros, gráficos, notificações, WhatsApp, anexos e importação de projetos existentes não estão implementados. Não há integração com formulário, GOV.BR ou e-mail.
+- Datas aparecem no formato ISO e usam a data local do servidor, não fuso configurado. Falta verificação visual responsiva e de acessibilidade. Há funcionalidades e campos das seções 1–20 ainda ausentes.
+- Sem roteiro de deploy nem dados demonstrativos; uso em Vercel não é compatível com este SQLite local. Proteja e faça backup do banco local com mecanismo apropriado, incluindo dados pessoais.
