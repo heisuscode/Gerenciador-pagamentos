@@ -33,7 +33,7 @@ test('app.js, admin.js e api/index.js inicializam e autenticam localmente',()=>{
         assert.equal(css.status,200);
         const csrf=loginPage.text.match(/name="csrf" value="([^"]+)"/)[1];
         const postLogin=await agent.post('/login').type('form').send({csrf,email:'admin@example.test',password:'senha-forte-1234'});
-        assert.equal(postLogin.status,302);
+        assert.equal(postLogin.status,303);
         assert.equal(postLogin.headers.location,'/');
         const dash=await agent.get('/');
         assert.equal(dash.status,200);

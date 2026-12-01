@@ -37,7 +37,7 @@ test('cancelamentos, importação e condições funcionam no servidor remoto',()
           csrf,import_key:key,client_id:'1',name:'Aluguel Legado',model:'aluguel',status:'entregue',
           total:'100',entry:'0',monthly:'100',delivered:'2025-01-01',first_due:'2025-02-01',reason:'Migração',confirm:'sim'
         });
-        assert.equal(r.status,302);
+        assert.equal(r.status,303);
         assert.equal(r.headers.location,'/projetos/1');
 
         r=await agent.post('/projetos/existentes').type('form').send({
@@ -52,13 +52,13 @@ test('cancelamentos, importação e condições funcionam no servidor remoto',()
         r=await agent.post('/projetos/1/condicoes').type('form').send({
           csrf,action:'cobranca',kind:'mensalidade',due:'2099-03-05',amount:'100.00',reason:'Importar',confirm:'sim'
         });
-        assert.equal(r.status,302);
+        assert.equal(r.status,303);
         assert.equal((await db.execute('SELECT count(*) n FROM charges')).rows[0].n,1);
 
         r=await agent.post('/projetos/1/condicoes').type('form').send({
           csrf,action:'futuro',effective_on:'2099-03-01',first_due:'2099-03-10',anchor_day:'10',monthly:'150.00',reason:'Reajuste',confirm:'sim'
         });
-        assert.equal(r.status,302);
+        assert.equal(r.status,303);
         assert.equal((await db.execute('SELECT amount_cents,due FROM charges WHERE id=1')).rows[0].amount_cents,15000);
         assert.equal((await db.execute('SELECT due FROM charges WHERE id=1')).rows[0].due,'2099-03-10');
 
@@ -67,11 +67,11 @@ test('cancelamentos, importação e condições funcionam no servidor remoto',()
         r=await agent.post('/projetos/1/cancelamento').type('form').send({
           csrf,notice_date:'2025-01-10',desired_date:'2025-02-15',treatment:'Acordado',notes:'Obs'
         });
-        assert.equal(r.status,302);
+        assert.equal(r.status,303);
         r=await agent.post('/cancelamentos/1/situacao').type('form').send({csrf,status:'agendado',reason:'Revisão'});
-        assert.equal(r.status,302);
+        assert.equal(r.status,303);
         r=await agent.post('/cancelamentos/1/encerrar').type('form').send({csrf,effective_date:'2025-02-15',reason:'Fim',confirm:'sim'});
-        assert.equal(r.status,302);
+        assert.equal(r.status,303);
         assert.equal((await db.execute('SELECT status FROM projects WHERE id=1')).rows[0].status,'cancelado');
         assert.equal((await db.execute('SELECT count(*) n FROM charges WHERE cancelled=0')).rows[0].n,1);
       }finally{
