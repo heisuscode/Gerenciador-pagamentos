@@ -367,3 +367,41 @@ def test_configurable_interest_partial_payments_and_history(client):
         assert all(x['interest_calculated_on'] == date.today().isoformat() for x in payments)
         assert db().execute('SELECT daily_rate_pct FROM finance_settings').fetchone()[0] == '1'
     assert 'sugerido R$ 5,00' in client.get('/cobrancas/3').get_data(as_text=True)
+
+def test_financial_reports_filters_partial_and_exports(client):
+    import csv
+    import io
+    from pypdf import PdfReader
+    assert client.get('/relatorios').status_code == 302
+    assert client.get('/relatorios.csv').status_code == 302
+    assert client.get('/relatorios.pdf').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name=' =1+1')
+    post(client, '/projetos', client_id='1', name='@Projeto', model='aluguel', total='200', monthly='150', entry_due='2024-01-01')
+    post(client, '/projetos/1/entrega', delivered='2024-12-01', first_due='2025-01-01')
+    post(client, '/cobrancas/3', principal='30', paid_on='2025-01-03', method='Pix', charge_interest='on', interest='3')
+    post(client, '/cobrancas/3', principal='30', paid_on='2025-02-03', method='dinheiro')
+    query = '?start=2025-01-01&end=2025-01-31&client_id=1&project_id=1'
+    page = client.get('/relatorios' + query)
+    assert page.status_code == 200
+    text = page.get_data(as_text=True)
+    assert 'R$ 150,00' in text and 'R$ 33,00' in text and 'R$ 90,00' in text
+    csv_response = client.get('/relatorios.csv' + query)
+    rows = list(csv.reader(io.StringIO(csv_response.data.decode('utf-8-sig'))))
+    assert ['Previsto', '15000'] in rows and ['Recebido', '3300'] in rows and ['Pendente', '9000'] in rows
+    assert any(r[0] == "'=1+1" and r[1] == "'@Projeto" for r in rows if len(r) > 1)
+    from app import csv_safe
+    assert csv_safe('  =1+1') == "'  =1+1"
+    pdf_response = client.get('/relatorios.pdf' + query)
+    assert pdf_response.status_code == 200 and pdf_response.data.startswith(b'%PDF')
+    pdf_text = ''.join(p.extract_text() for p in PdfReader(io.BytesIO(pdf_response.data)).pages)
+    assert '150,00' in pdf_text and '33,00' in pdf_text and '90,00' in pdf_text
+    method = client.get('/relatorios.csv' + query + '&method=Pix').data.decode('utf-8-sig')
+    method_rows = list(csv.reader(io.StringIO(method)))
+    assert ['Previsto', 'não aplicável'] in method_rows and ['Pendente', 'não aplicável'] in method_rows and ['Recebido', '3300'] in method_rows
+    assert client.get('/relatorios?start=2025-02-01&end=2025-01-01').status_code == 400
+    assert client.get('/relatorios?method=inválido').status_code == 400
+    assert client.get('/relatorios?client_id=1%20OR%201=1').status_code == 400
+    assert client.get('/relatorios?client_id=999').status_code == 200

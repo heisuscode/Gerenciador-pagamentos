@@ -7,6 +7,7 @@ import os
 import secrets
 import sqlite3
 import time
+from xml.sax.saxutils import escape
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import wraps
@@ -16,6 +17,9 @@ from urllib.parse import urlsplit
 from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from pypdf import PdfReader
 from werkzeug.security import check_password_hash, generate_password_hash
 from finance import entry, installment_day, interest, money
@@ -717,12 +721,123 @@ def contract_validation(contract_id):
     db().commit()
     return redirect(url_for('contract_detail', contract_id=contract_id))
 
+PAYMENT_METHODS = ('Pix', 'dinheiro', 'transferência', 'cartão de crédito', 'cartão de débito', 'boleto', 'outra')
+
+def csv_safe(value):
+    if not isinstance(value, str):
+        return value
+    if value and (value[0].isspace() or ord(value[0]) < 32 or value[0] in ('\ufeff', '\u200b') or value.lstrip().startswith(('=', '+', '-', '@'))):
+        return "'" + value
+    return value
+
+def report_filters(args):
+    result = {}
+    for key in ('start', 'end'):
+        value = args.get(key, '').strip()
+        result[key] = iso(value) if value else ''
+    if result['start'] and result['end'] and result['start'] > result['end']:
+        abort(400, 'Período inválido')
+    for key in ('client_id', 'project_id'):
+        value = args.get(key, '').strip()
+        if value and (not value.isascii() or not value.isdigit() or int(value) < 1 or len(value) > 18):
+            abort(400, 'Filtro inválido')
+        result[key] = value
+    method = args.get('method', '').strip()
+    if method and method not in PAYMENT_METHODS:
+        abort(400, 'Forma de pagamento inválida')
+    result['method'] = method
+    return result
+
+def financial_report(filters):
+    where = []
+    params = []
+    for key, column in (('client_id', 'cl.id'), ('project_id', 'p.id')):
+        if filters[key]:
+            where.append(column + '=?')
+            params.append(int(filters[key]))
+    base = ' AND '.join(where) or '1=1'
+    charges = []
+    if not filters['method']:
+        charge_where = [base, 'c.cancelled=0']
+        charge_args = list(params)
+        for key, op in (('start', '>='), ('end', '<=')):
+            if filters[key]:
+                charge_where.append('c.due' + op + '?')
+                charge_args.append(filters[key])
+        charges = db().execute('SELECT c.id,c.kind,c.due,c.amount_cents,cl.name client,p.name project,coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) paid FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(charge_where) + ' ORDER BY c.due,c.id', charge_args).fetchall()
+    payment_where = [base]
+    payment_args = list(params)
+    for key, op in (('start', '>='), ('end', '<=')):
+        if filters[key]:
+            payment_where.append('pay.paid_on' + op + '?')
+            payment_args.append(filters[key])
+    if filters['method']:
+        payment_where.append('pay.method=?')
+        payment_args.append(filters['method'])
+    payments = db().execute('SELECT pay.paid_on,pay.method,pay.principal_cents,pay.interest_cents,cl.name client,p.name project,c.kind FROM payments pay JOIN charges c ON c.id=pay.charge_id JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE ' + ' AND '.join(payment_where) + ' ORDER BY pay.paid_on,pay.id', payment_args).fetchall()
+    return {'charges': charges, 'payments': payments,
+            'forecast': sum(c['amount_cents'] for c in charges) if not filters['method'] else None,
+            'pending': sum(max(0, c['amount_cents']-c['paid']) for c in charges) if not filters['method'] else None,
+            'received': sum(p['principal_cents']+p['interest_cents'] for p in payments)}
+
+@app.get('/relatorios')
+def reports():
+    filters = report_filters(request.args)
+    data = financial_report(filters)
+    return render_template('reports.html', filters=filters, data=data, clients=db().execute('SELECT id,name FROM clients ORDER BY name').fetchall(), projects=db().execute('SELECT id,name FROM projects ORDER BY name').fetchall(), methods=PAYMENT_METHODS)
+
+@app.get('/relatorios.csv')
+def reports_csv():
+    filters = report_filters(request.args)
+    data = financial_report(filters)
+    out = io.StringIO(newline='')
+    writer = csv.writer(out)
+    def write(values): writer.writerow([csv_safe(value) for value in values])
+    write(['Relatório financeiro', 'Centavos', 'Período de vencimento para cobranças; de pagamento para recebimentos'])
+    write(['Início', filters['start'], 'Fim', filters['end'], 'Cliente ID', filters['client_id'], 'Projeto ID', filters['project_id'], 'Forma', filters['method']])
+    write(['Pendente é o saldo atual das cobranças selecionadas; valores de cobrança são indisponíveis ao filtrar por forma.'])
+    write(['Previsto', data['forecast'] if data['forecast'] is not None else 'não aplicável'])
+    write(['Recebido', data['received']])
+    write(['Pendente', data['pending'] if data['pending'] is not None else 'não aplicável'])
+    write(['Cobranças: cliente', 'projeto', 'tipo', 'vencimento', 'previsto_centavos', 'principal_pago_total_centavos', 'pendente_centavos'])
+    for c in data['charges']:
+        write([c['client'], c['project'], c['kind'], c['due'], c['amount_cents'], c['paid'], max(0, c['amount_cents']-c['paid'])])
+    write(['Recebimentos: cliente', 'projeto', 'tipo', 'data', 'forma', 'principal_centavos', 'juros_centavos'])
+    for p in data['payments']:
+        write([p['client'], p['project'], p['kind'], p['paid_on'], p['method'], p['principal_cents'], p['interest_cents']])
+    return send_file(io.BytesIO(out.getvalue().encode('utf-8-sig')), mimetype='text/csv', as_attachment=True, download_name='relatorio-financeiro.csv')
+
+@app.get('/relatorios.pdf')
+def reports_pdf():
+    filters = report_filters(request.args)
+    data = financial_report(filters)
+    styles = getSampleStyleSheet()
+    body = styles['BodyText']
+    def text(value):
+        cleaned = ''.join(ch for ch in str(value) if ch in '\n\t' or ord(ch) >= 32)
+        return Paragraph(escape(cleaned).replace('\n', '<br/>'), body)
+    def money_text(value): return app.jinja_env.filters['brl'](value) if value is not None else 'não aplicável'
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=30, rightMargin=30, topMargin=30, bottomMargin=30)
+    elements = [Paragraph('Relatório financeiro', styles['Title']), text('Cobranças por vencimento; recebimentos por data de pagamento. Pendente é o saldo atual das cobranças selecionadas. Sem juros sugeridos. Valores de cobrança não se aplicam ao filtro por forma. Recebimentos incluem pagamentos de cobranças canceladas.'), text('Filtros: início ' + (filters['start'] or 'todos') + ', fim ' + (filters['end'] or 'todos') + ', cliente ID ' + (filters['client_id'] or 'todos') + ', projeto ID ' + (filters['project_id'] or 'todos') + ', forma ' + (filters['method'] or 'todas')), Spacer(1, 8), text('Previsto: ' + money_text(data['forecast']) + ' | Recebido: ' + money_text(data['received']) + ' | Pendente: ' + money_text(data['pending'])), Spacer(1, 8)]
+    elements.append(Paragraph('Cobranças', styles['Heading2']))
+    for c in data['charges']:
+        elements.append(text(f"{c['client']} · {c['project']} · {c['kind']} · {c['due']} · previsto {money_text(c['amount_cents'])} · pago {money_text(c['paid'])} · pendente {money_text(max(0,c['amount_cents']-c['paid']))}"))
+    if not data['charges']: elements.append(text('Nenhuma cobrança selecionada ou valores não aplicáveis ao filtro de forma.'))
+    elements.append(Paragraph('Recebimentos', styles['Heading2']))
+    for p in data['payments']:
+        elements.append(text(f"{p['client']} · {p['project']} · {p['kind']} · {p['paid_on']} · {p['method']} · principal {money_text(p['principal_cents'])} · juros {money_text(p['interest_cents'])}"))
+    if not data['payments']: elements.append(text('Nenhum recebimento selecionado.'))
+    doc.build(elements)
+    buf.seek(0)
+    return send_file(buf, mimetype='application/pdf', as_attachment=True, download_name='relatorio-financeiro.pdf')
+
 @app.get('/exportar.csv')
 def export_csv():
     out=io.StringIO(newline=''); writer=csv.writer(out)
     writer.writerow(['cliente','projeto','tipo','vencimento','valor_centavos','pago_centavos'])
     for item in db().execute('SELECT cl.name,p.name,c.kind,c.due,c.amount_cents,coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id'):
-        writer.writerow(["'"+str(v) if isinstance(v,str) and v.startswith(('=','+','-','@','\t','\r')) else v for v in item])
+        writer.writerow([csv_safe(v) for v in item])
     return send_file(io.BytesIO(out.getvalue().encode('utf-8-sig')),mimetype='text/csv',as_attachment=True,download_name='cobrancas.csv')
 
 if __name__ == '__main__':
