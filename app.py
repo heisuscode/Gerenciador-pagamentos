@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
+from pypdf import PdfReader
 from werkzeug.security import check_password_hash, generate_password_hash
 from finance import entry, installment_day, interest, money
 
@@ -50,6 +51,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('003_auth_security',)).fetchone():
         migration = (ROOT / 'migrations' / '003_auth_security.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('003_auth_security');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('004_contract_signatures',)).fetchone():
+        migration = (ROOT / 'migrations' / '004_contract_signatures.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('004_contract_signatures');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -578,6 +582,10 @@ def contract(project_id):
     if p['plan_name']:
         plan_text = f"\nPlano contratado: {p['plan_name']}. Prazo de referência: {p['plan_deadline'] or '[preencher]'}.\nServiços contratados: {p['contracted_services'] or '[preencher]'}.\n"
         template = template.replace('\n\n[Preencher prazo', plan_text + '\n[Preencher prazo', 1)
+    copy_id = request.args.get('copiar', type=int)
+    if copy_id:
+        previous = row('SELECT body FROM contracts WHERE id=? AND project_id=?', (copy_id, project_id))
+        template = previous['body']
     return render_template('contract.html', p=p, body=template)
 
 @app.get('/contratos/<int:contract_id>/pdf')
@@ -592,6 +600,81 @@ def contract_pdf(contract_id):
             pdf.drawString(45,y,line); y-=15
     pdf.save(); buf.seek(0)
     return send_file(buf, mimetype='application/pdf', as_attachment=True, download_name=f'contrato-{contract_id}.pdf')
+
+@app.get('/contratos/<int:contract_id>')
+def contract_detail(contract_id):
+    c = row('SELECT c.id,c.project_id,c.version,c.status,c.created_at,c.generated_on,c.sent_on,c.signed_on,c.signed_sha256,p.name project FROM contracts c JOIN projects p ON p.id=c.project_id WHERE c.id=?', (contract_id,))
+    validations = db().execute('SELECT * FROM contract_validations WHERE contract_id=? ORDER BY id DESC', (contract_id,)).fetchall()
+    history = change_history('contrato alterado', contract_id)
+    return render_template('contract_detail.html', c=c, validations=validations, history=history, today=date.today().isoformat())
+
+@app.post('/contratos/<int:contract_id>/situacao')
+def contract_status(contract_id):
+    status = request.form.get('status', '')
+    reason = request.form.get('reason', '').strip()
+    event_date = iso(request.form.get('event_date'))
+    if status not in ('rascunho', 'gerado', 'enviado', 'aguardando assinatura', 'cancelado') or not reason or event_date > date.today().isoformat():
+        abort(400, 'Situação, data ou motivo inválido')
+    db().execute('BEGIN IMMEDIATE')
+    c = row('SELECT * FROM contracts WHERE id=?', (contract_id,))
+    if c['signed_on']:
+        abort(409, 'Versão assinada é imutável')
+    changes = {'status': status}
+    if status == 'gerado': changes['generated_on'] = event_date
+    if status == 'enviado': changes['sent_on'] = event_date
+    db().execute('UPDATE contracts SET status=?,generated_on=?,sent_on=? WHERE id=?', (status, changes.get('generated_on', c['generated_on']), changes.get('sent_on', c['sent_on']), contract_id))
+    audit('contrato alterado', json.dumps({'id': contract_id, 'usuario_id': g.user['id'], 'motivo': reason, 'data_evento': event_date, 'anterior': {key: c[key] for key in changes}, 'novo': changes}, ensure_ascii=False))
+    db().commit()
+    return redirect(url_for('contract_detail', contract_id=contract_id))
+
+@app.post('/contratos/<int:contract_id>/assinado')
+def upload_signed_contract(contract_id):
+    if request.form.get('confirm') != 'sim': abort(400, 'Confirme a assinatura informada')
+    signed_on = iso(request.form.get('signed_on'))
+    if signed_on > date.today().isoformat(): abort(400, 'Data futura inválida')
+    upload = request.files.get('pdf')
+    if not upload or not upload.filename or not upload.filename.lower().endswith('.pdf') or upload.mimetype != 'application/pdf':
+        abort(400, 'Informe um PDF')
+    data = upload.stream.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024: abort(413)
+    if not data.startswith(b'%PDF-') or b'%%EOF' not in data[-1024:]: abort(400, 'PDF inválido')
+    try:
+        reader = PdfReader(io.BytesIO(data), strict=True)
+        valid_pdf = not reader.is_encrypted and 1 <= len(reader.pages) <= 200
+    except Exception:
+        abort(400, 'PDF inválido')
+    if not valid_pdf: abort(400, 'PDF inválido ou protegido')
+    database = Path(app.config['DATABASE']).resolve()
+    if database.is_relative_to(ROOT.resolve()) and not database.is_relative_to((ROOT / 'instance').resolve()):
+        abort(503, 'Configure o banco fora do repositório ou na pasta privada instance')
+    db().execute('BEGIN IMMEDIATE')
+    c = row('SELECT * FROM contracts WHERE id=?', (contract_id,))
+    if c['signed_on'] or c['status'] == 'cancelado': abort(409, 'Versão indisponível para assinatura')
+    digest = hashlib.sha256(data).hexdigest()
+    db().execute("UPDATE contracts SET status='assinado pelas partes',signed_on=?,signed_pdf=?,signed_sha256=? WHERE id=?", (signed_on, data, digest, contract_id))
+    audit('contrato assinado informado', json.dumps({'contrato_id': contract_id, 'usuario_id': g.user['id'], 'data': signed_on, 'sha256': digest}))
+    db().commit()
+    return redirect(url_for('contract_detail', contract_id=contract_id))
+
+@app.get('/contratos/<int:contract_id>/assinado.pdf')
+def download_signed_contract(contract_id):
+    c = row('SELECT signed_pdf,signed_sha256 FROM contracts WHERE id=?', (contract_id,))
+    if c['signed_pdf'] is None: abort(404)
+    if not hmac.compare_digest(hashlib.sha256(c['signed_pdf']).hexdigest(), c['signed_sha256'] or ''): abort(409, 'Integridade do arquivo não confere')
+    return send_file(io.BytesIO(c['signed_pdf']), mimetype='application/pdf', as_attachment=True, download_name=f'contrato-assinado-{contract_id}.pdf')
+
+@app.post('/contratos/<int:contract_id>/conferencia')
+def contract_validation(contract_id):
+    checked_on = iso(request.form.get('checked_on'))
+    result = request.form.get('result', '')
+    if request.form.get('confirm') != 'sim' or result not in ('válido', 'inválido', 'inconclusivo') or checked_on > date.today().isoformat():
+        abort(400, 'Conferência inválida')
+    c = row('SELECT signed_on FROM contracts WHERE id=?', (contract_id,))
+    if not c['signed_on'] or checked_on < c['signed_on']: abort(400, 'Conferência anterior à assinatura')
+    db().execute('INSERT INTO contract_validations(contract_id,checked_on,result,note,user_id) VALUES (?,?,?,?,?)', (contract_id, checked_on, result, request.form.get('note', '').strip(), g.user['id']))
+    audit('conferência de contrato informada', json.dumps({'contrato_id': contract_id, 'usuario_id': g.user['id'], 'data': checked_on, 'resultado': result}, ensure_ascii=False))
+    db().commit()
+    return redirect(url_for('contract_detail', contract_id=contract_id))
 
 @app.get('/exportar.csv')
 def export_csv():

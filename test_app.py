@@ -165,7 +165,7 @@ def test_upgrade_existing_database(tmp_path):
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 3
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 4
 
 def test_plan_snapshot_individual_values_and_contract_versions(client):
     client.get('/login')
@@ -296,3 +296,44 @@ def test_local_password_recovery(client):
     client.get('/login')
     assert post(client, '/login', email='admin@example.test', password='uma senha longa de teste').status_code == 200
     assert post(client, '/login', email='admin@example.test', password='recuperação segura').status_code == 302
+
+def test_contract_signed_file_and_manual_verification(client):
+    import io
+    import sqlite3
+    from reportlab.pdfgen import canvas
+    from werkzeug.datastructures import FileStorage
+    assert client.get('/contratos/1/assinado.pdf').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Pessoa')
+    post(client, '/projetos', client_id='1', name='Site', model='venda', total='200', monthly='0', entry_due='2025-01-01')
+    post(client, '/projetos/1/contrato', body='Minuta original')
+    assert post(client, '/contratos/1/situacao', status='assinado pelas partes', reason='Teste', event_date='2025-01-01').status_code == 400
+    assert post(client, '/contratos/1/situacao', status='enviado', reason='Envio manual', event_date='2025-01-02').status_code == 302
+    assert '2025-01-02' in client.get('/contratos/1').get_data(as_text=True)
+    assert post(client, '/contratos/1/conferencia', checked_on='2025-01-03', result='válido', confirm='sim').status_code == 400
+    assert client.post('/contratos/1/assinado', data={'signed_on': '2025-01-02'}).status_code == 403
+    assert post(client, '/contratos/1/assinado', signed_on='2025-01-02', confirm='sim', pdf=FileStorage(stream=io.BytesIO(b'%PDF-falso\n%%EOF'), filename='falso.pdf', content_type='application/pdf')).status_code == 400
+    assert post(client, '/contratos/1/assinado', signed_on='2025-01-02', confirm='sim', pdf=FileStorage(stream=io.BytesIO(b'x' * (1024 * 1024 + 1)), filename='grande.pdf', content_type='application/pdf')).status_code == 413
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf)
+    pdf.drawString(10, 10, 'Teste')
+    pdf.save()
+    content = buf.getvalue()
+    assert post(client, '/contratos/1/assinado', signed_on='2025-01-02', pdf=FileStorage(stream=io.BytesIO(content), filename='arquivo.pdf', content_type='application/pdf')).status_code == 400
+    assert post(client, '/contratos/1/assinado', signed_on='2025-01-02', confirm='sim', pdf=FileStorage(stream=io.BytesIO(content), filename='arquivo.pdf', content_type='application/pdf')).status_code == 302
+    assert client.get('/contratos/1/assinado.pdf').data == content
+    assert post(client, '/contratos/1/situacao', status='rascunho', reason='Teste', event_date='2025-01-03').status_code == 409
+    assert post(client, '/contratos/1/assinado', signed_on='2025-01-02', confirm='sim', pdf=FileStorage(stream=io.BytesIO(content), filename='arquivo.pdf', content_type='application/pdf')).status_code == 409
+    assert post(client, '/contratos/1/conferencia', checked_on='2025-01-01', result='válido', confirm='sim').status_code == 400
+    assert post(client, '/contratos/1/conferencia', checked_on='2025-01-03', result='válido').status_code == 400
+    assert post(client, '/contratos/1/conferencia', checked_on='2025-01-03', result='válido', confirm='sim').status_code == 302
+    assert 'válido' in client.get('/contratos/1').get_data(as_text=True)
+    assert 'Minuta original' in client.get('/projetos/1/contrato?copiar=1').get_data(as_text=True)
+    post(client, '/projetos/1/contrato', body='Nova versão')
+    with app.app_context():
+        assert db().execute('SELECT body,signed_pdf FROM contracts WHERE id=1').fetchone()[:] == ('Minuta original', content)
+        assert db().execute('SELECT body FROM contracts WHERE id=2').fetchone()[0] == 'Nova versão'
+        with pytest.raises(sqlite3.IntegrityError):
+            db().execute("UPDATE contracts SET body='modificado' WHERE id=1")
