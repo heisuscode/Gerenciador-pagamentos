@@ -9,6 +9,7 @@ import sqlite3
 import time
 from xml.sax.saxutils import escape
 from datetime import date, timedelta
+from calendar import monthrange
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from pathlib import Path
@@ -70,6 +71,9 @@ def init_db():
     if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('008_payment_voids',)).fetchone():
         migration = (ROOT / 'migrations' / '008_payment_voids.sql').read_text(encoding='utf-8')
         db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('008_payment_voids');\nCOMMIT;")
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('009_existing_projects',)).fetchone():
+        migration = (ROOT / 'migrations' / '009_existing_projects.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('009_existing_projects');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -314,7 +318,7 @@ def dashboard_data():
     cutoff = (today + timedelta(days=advance)).isoformat()
     now = today.isoformat()
     charges = db().execute("SELECT c.*,p.name project,cl.name client,c.amount_cents-coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) balance FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.cancelled=0 ORDER BY c.due,c.id").fetchall()
-    projects = db().execute("SELECT p.*,cl.name client,coalesce((SELECT sum(pay.principal_cents) FROM active_payments pay JOIN charges c ON c.id=pay.charge_id WHERE c.project_id=p.id AND c.kind='entrada' AND c.cancelled=0),0) entry_paid,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND s.status='concluída') done_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id) total_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND (s.started IS NOT NULL OR s.status!='não iniciada')) started_stages FROM projects p JOIN clients cl ON cl.id=p.client_id ORDER BY p.id DESC").fetchall()
+    projects = db().execute("SELECT p.*,cl.name client,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly,coalesce((SELECT sum(pay.principal_cents) FROM active_payments pay JOIN charges c ON c.id=pay.charge_id WHERE c.project_id=p.id AND c.kind='entrada' AND c.cancelled=0),0) entry_paid,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND s.status='concluída') done_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id) total_stages,(SELECT count(*) FROM stages s WHERE s.project_id=p.id AND (s.started IS NOT NULL OR s.status!='não iniciada')) started_stages FROM projects p JOIN clients cl ON cl.id=p.client_id ORDER BY p.id DESC", (now,)).fetchall()
     diagnoses = db().execute('SELECT d.*,cl.name client FROM diagnostics d JOIN clients cl ON cl.id=d.client_id ORDER BY d.id DESC').fetchall()
     clients = db().execute('SELECT * FROM clients WHERE active=1 ORDER BY name').fetchall()
     contracts = db().execute("SELECT c.id,c.version,c.status,p.name project,cl.name client FROM contracts c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.status IN ('enviado','aguardando assinatura') ORDER BY c.id DESC").fetchall()
@@ -361,7 +365,7 @@ def dashboard_data():
         month_end = installment_day(month_start, 1) - timedelta(days=1)
         total = db().execute('SELECT coalesce(sum(principal_cents+interest_cents),0) FROM active_payments WHERE paid_on>=? AND paid_on<=?', (month_start.isoformat(), month_end.isoformat())).fetchone()[0]
         revenue_months.append({'label': month_start.strftime('%m/%Y'), 'start': month_start.isoformat(), 'end': month_end.isoformat(), 'amount': total})
-    return {'groups': groups, 'today': now, 'advance': advance, 'start': start.isoformat(), 'end': end.isoformat(), 'predicted': sum(c['amount_cents'] for c in charges if start.isoformat() <= c['due'] <= end.isoformat()), 'received': received, 'pending': sum(c['balance'] for c in open_charges), 'rental_monthly': sum(p['monthly_cents'] for p in active_rentals), 'payments': payments, 'revenue_months': revenue_months, 'revenue_max': max([m['amount'] for m in revenue_months] + [1])}
+    return {'groups': groups, 'today': now, 'advance': advance, 'start': start.isoformat(), 'end': end.isoformat(), 'predicted': sum(c['amount_cents'] for c in charges if start.isoformat() <= c['due'] <= end.isoformat()), 'received': received, 'pending': sum(c['balance'] for c in open_charges), 'rental_monthly': sum(p['effective_monthly'] for p in active_rentals), 'payments': payments, 'revenue_months': revenue_months, 'revenue_max': max([m['amount'] for m in revenue_months] + [1])}
 
 @app.get('/painel/<group>')
 def dashboard_list(group):
@@ -583,8 +587,118 @@ def projects():
 
 @app.get('/projetos/<int:project_id>')
 def project(project_id):
-    p = row('SELECT p.*,c.name client,c.company,c.document,c.phone FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?', (project_id,))
+    p = row("SELECT p.*,c.name client,c.company,c.document,c.phone,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?", (date.today().isoformat(),project_id))
     return render_template('project.html', p=p, stages=db().execute('SELECT * FROM stages WHERE project_id=?', (project_id,)).fetchall(), charges=db().execute('SELECT c.*,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c WHERE project_id=? ORDER BY due', (project_id,)).fetchall(), contracts=db().execute('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC', (project_id,)).fetchall(), today=date.today().isoformat())
+
+def financial_change(project_id, action, reason, before, after):
+    db().execute('INSERT INTO project_financial_changes(project_id,action,reason,user_id,before_json,after_json) VALUES (?,?,?,?,?,?)', (project_id,action,reason,g.user['id'],json.dumps(before,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
+
+@app.route('/projetos/existentes', methods=['GET', 'POST'])
+@admin_required
+def import_project():
+    if request.method == 'POST':
+        reason = request.form.get('reason', '').strip()
+        name = request.form.get('name', '').strip()
+        model = request.form.get('model', '')
+        status = request.form.get('status', '')
+        token = request.form.get('import_key', '')
+        if not reason or not name or model not in ('aluguel','venda') or status not in ('em negociação','em desenvolvimento','pausado','entregue') or request.form.get('confirm') != 'sim' or not 32 <= len(token) <= 80 or not all(ch.isascii() and (ch.isalnum() or ch in '_-') for ch in token): abort(400, 'Dados inválidos')
+        client_id = request.form.get('client_id', type=int)
+        total = cents(request.form.get('total', ''))
+        down = cents(request.form.get('entry', ''))
+        monthly = cents(request.form.get('monthly', ''))
+        if down > total or (model == 'venda' and monthly != 0): abort(400, 'Valores inválidos')
+        delivered = request.form.get('delivered', '').strip()
+        first_due = request.form.get('first_due', '').strip()
+        delivered = iso(delivered) if delivered else None
+        first_due = iso(first_due) if first_due else None
+        if (status == 'entregue' and not delivered) or (status in ('em negociação','em desenvolvimento') and delivered) or (delivered and delivered > date.today().isoformat()) or (first_due and (not delivered or model != 'aluguel' or first_due < delivered)): abort(400, 'Datas incompatíveis')
+        db().execute('BEGIN IMMEDIATE')
+        row('SELECT id FROM clients WHERE id=? AND active=1', (client_id,))
+        if db().execute('SELECT 1 FROM projects WHERE import_key=?', (token,)).fetchone(): abort(409, 'Este cadastro já foi recebido')
+        cur = db().execute('INSERT INTO projects(client_id,name,description,kind,model,status,total_cents,entry_cents,monthly_cents,delivered,first_due,imported,import_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)', (client_id,name,request.form.get('description','').strip(),request.form.get('kind','').strip(),model,status,total,down,monthly,delivered,first_due,token))
+        project_id = cur.lastrowid
+        db().executemany('INSERT INTO stages(project_id,name) VALUES (?,?)', [(project_id,s) for s in ('Briefing','Design','Desenvolvimento','Testes','Entrega')])
+        financial_change(project_id,'projeto existente cadastrado',reason,{}, {'status': status, 'model': model, 'total_cents': total, 'entry_cents': down, 'monthly_cents': monthly, 'delivered': delivered, 'first_due': first_due})
+        db().commit()
+        return redirect(url_for('project', project_id=project_id))
+    return render_template('import_project.html', clients=db().execute('SELECT id,name FROM clients WHERE active=1 ORDER BY name').fetchall(), import_key=secrets.token_urlsafe(32), today=date.today().isoformat())
+
+@app.route('/projetos/<int:project_id>/condicoes', methods=['GET','POST'])
+@admin_required
+def project_conditions(project_id):
+    if request.method == 'POST':
+        action = request.form.get('action', '')
+        reason = request.form.get('reason', '').strip()
+        if not reason or len(reason)>2000 or request.form.get('confirm') != 'sim' or action not in ('entrega','futuro','cobranca'):
+            abort(400, 'Ação, confirmação e motivo são obrigatórios')
+        db().execute('BEGIN IMMEDIATE')
+        p = row('SELECT * FROM projects WHERE id=?', (project_id,))
+        if p['status'] == 'cancelado': abort(409, 'Projeto cancelado exige revisão manual')
+        if action == 'entrega':
+            delivered = iso(request.form.get('delivered'))
+            if not p['delivered'] or delivered > date.today().isoformat(): abort(400, 'Data de entrega inválida')
+            if delivered == p['delivered']:
+                db().rollback()
+                flash('Data já registrada; nada foi alterado.')
+                return redirect(url_for('project_conditions', project_id=project_id))
+            if p['first_due'] and delivered > p['first_due']: abort(409, 'A entrega não pode superar o primeiro vencimento registrado')
+            earliest = db().execute("SELECT min(due) FROM charges WHERE project_id=? AND kind='mensalidade'", (project_id,)).fetchone()[0]
+            if earliest and delivered > earliest: abort(409, 'A entrega não pode superar uma mensalidade registrada')
+            rem = db().execute("SELECT c.*,(SELECT count(*) FROM payments pay WHERE pay.charge_id=c.id) payment_count FROM charges c WHERE c.project_id=? AND c.kind='restante'", (project_id,)).fetchall()
+            if len(rem)>1 or any(c['payment_count'] or c['cancelled'] for c in rem): abort(409, 'Cobrança restante com histórico exige intervenção manual')
+            before = {'delivered': p['delivered'], 'restante': [dict(c) for c in rem]}
+            if rem:
+                db().execute('UPDATE charges SET due=? WHERE id=?', (delivered,rem[0]['id']))
+            db().execute('UPDATE projects SET delivered=? WHERE id=?', (delivered,project_id))
+            financial_change(project_id,'correção de entrega',reason,before,{'delivered': delivered,'restante_id': rem[0]['id'] if rem else None})
+        elif action == 'cobranca':
+            if not p['imported']: abort(409, 'Disponível apenas para projetos existentes importados')
+            kind = request.form.get('kind', '')
+            due = iso(request.form.get('due'))
+            amount = cents(request.form.get('amount',''))
+            if kind not in ('entrada','restante','mensalidade','parcela','outros') or amount <= 0 or (kind in ('restante','mensalidade') and (not p['delivered'] or due < p['delivered'])) or (kind == 'mensalidade' and p['model'] != 'aluguel'): abort(400, 'Cobrança inválida')
+            if kind in ('entrada','restante') and db().execute('SELECT 1 FROM charges WHERE project_id=? AND kind=?', (project_id,kind)).fetchone(): abort(409, 'Cobrança desse tipo já existe')
+            if kind == 'mensalidade' and db().execute("SELECT 1 FROM charges WHERE project_id=? AND kind='mensalidade' AND substr(due,1,7)=?", (project_id,due[:7])).fetchone(): abort(409, 'Já existe mensalidade nesse mês')
+            if db().execute('SELECT 1 FROM charges WHERE project_id=? AND kind=? AND due=?', (project_id,kind,due)).fetchone(): abort(409, 'Cobrança duplicada')
+            cur = db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (project_id,kind,amount,due))
+            financial_change(project_id,'cobrança importada',reason,{}, {'charge_id': cur.lastrowid,'kind': kind,'amount_cents': amount,'due': due})
+        else:
+            if p['model'] != 'aluguel' or not p['delivered']: abort(409, 'Aluguel deve estar entregue')
+            effective = iso(request.form.get('effective_on'))
+            first = date.fromisoformat(iso(request.form.get('first_due')))
+            raw_day = request.form.get('anchor_day','')
+            if not raw_day.isascii() or not raw_day.isdigit() or len(raw_day)>2 or not 1<=int(raw_day)<=31: abort(400, 'Dia inválido')
+            day = int(raw_day)
+            amount = cents(request.form.get('monthly',''))
+            if effective < date.today().isoformat() or first.isoformat() < effective or first.isoformat() < p['delivered'] or first.day != min(day,monthrange(first.year,first.month)[1]): abort(400, 'Datas ou dia de vencimento inválidos')
+            if db().execute('SELECT 1 FROM rental_term_changes WHERE project_id=? AND effective_on>=?', (project_id,effective)).fetchone(): abort(409, 'Já há condições na mesma data ou posteriores; revisão manual necessária')
+            candidates = db().execute("SELECT c.*,(SELECT count(*) FROM payments pay WHERE pay.charge_id=c.id) payment_count FROM charges c WHERE c.project_id=? AND c.kind='mensalidade' AND c.cancelled=0 AND c.due>=? ORDER BY c.due,c.id", (project_id,effective)).fetchall()
+            if not candidates or any(c['payment_count'] for c in candidates): abort(409, 'Sem mensalidades futuras ou alguma tem pagamentos; revisão manual necessária')
+            targets = []
+            for n,c in enumerate(candidates):
+                month = installment_day(first.replace(day=1),n)
+                target = month.replace(day=min(day,monthrange(month.year,month.month)[1])).isoformat()
+                conflict = db().execute("SELECT id FROM charges WHERE project_id=? AND kind='mensalidade' AND substr(due,1,7)=? AND id!=?", (project_id,target[:7],c['id'])).fetchone()
+                if conflict: abort(409, 'Vencimento conflitante; revisão manual necessária')
+                targets.append({'id': c['id'], 'due': target, 'amount_cents': amount})
+            prior = db().execute('SELECT monthly_cents FROM rental_term_changes WHERE project_id=? AND effective_on<? ORDER BY effective_on DESC,id DESC LIMIT 1', (project_id,effective)).fetchone()
+            prevailing = prior['monthly_cents'] if prior else p['monthly_cents']
+            if prevailing == amount and all(c['due']==t['due'] and c['amount_cents']==amount for c,t in zip(candidates,targets)):
+                db().rollback()
+                flash('Condições já aplicadas; nada foi alterado.')
+                return redirect(url_for('project_conditions', project_id=project_id))
+            for target in targets:
+                db().execute('UPDATE charges SET due=?,amount_cents=? WHERE id=?', (target['due'],target['amount_cents'],target['id']))
+            db().execute('INSERT INTO rental_term_changes(project_id,effective_on,first_due,anchor_day,monthly_cents,reason,user_id) VALUES (?,?,?,?,?,?,?)', (project_id,effective,first.isoformat(),day,amount,reason,g.user['id']))
+            financial_change(project_id,'condições futuras alteradas',reason,{'charges': [dict(c) for c in candidates]}, {'effective_on': effective,'first_due': first.isoformat(),'anchor_day': day,'monthly_cents': amount,'charges': targets})
+        db().commit()
+        return redirect(url_for('project_conditions', project_id=project_id))
+    p = row('SELECT * FROM projects WHERE id=?', (project_id,))
+    history = db().execute('SELECT * FROM project_financial_changes WHERE project_id=? ORDER BY id DESC', (project_id,)).fetchall()
+    terms = db().execute('SELECT * FROM rental_term_changes WHERE project_id=? ORDER BY effective_on DESC', (project_id,)).fetchall()
+    charges = db().execute('SELECT c.*,(SELECT count(*) FROM payments pay WHERE pay.charge_id=c.id) payment_count FROM charges c WHERE c.project_id=? ORDER BY c.due,c.id', (project_id,)).fetchall()
+    return render_template('project_conditions.html', p=p, history=history, terms=terms, charges=charges, today=date.today().isoformat())
 
 @app.route('/projetos/<int:project_id>/editar', methods=['GET', 'POST'])
 def edit_project(project_id):
@@ -686,9 +800,12 @@ def stage_history(stage_id):
 
 @app.post('/projetos/<int:project_id>/entrega')
 def deliver(project_id):
+    db().execute('BEGIN IMMEDIATE')
     p = row('SELECT * FROM projects WHERE id=?', (project_id,))
     if p['status'] == 'cancelado': abort(409, 'Projeto cancelado.')
     if p['delivered']: abort(409, 'Entrega já registrada; correção ainda não implementada.')
+    if db().execute("SELECT 1 FROM charges WHERE project_id=? AND kind IN ('restante','mensalidade') LIMIT 1", (project_id,)).fetchone():
+        abort(409, 'Já existem cobranças de entrega ou mensalidades; é necessária revisão manual.')
     delivery = date.fromisoformat(iso(request.form.get('delivered')))
     first_value = request.form.get('first_due')
     first = (date.fromisoformat(iso(first_value)) if first_value else installment_day(delivery, 1)) if p['model']=='aluguel' else None
@@ -746,13 +863,13 @@ def void_payment(payment_id):
 
 @app.route('/projetos/<int:project_id>/contrato', methods=['GET','POST'])
 def contract(project_id):
-    p = row('SELECT p.*,c.name client,c.company,c.document FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?', (project_id,))
+    p = row('SELECT p.*,c.name client,c.company,c.document,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?', (date.today().isoformat(),project_id))
     if request.method == 'POST':
         body=request.form.get('body','').strip()
         if not body: abort(400)
         version=db().execute('SELECT coalesce(max(version),0)+1 FROM contracts WHERE project_id=?',(project_id,)).fetchone()[0]
         db().execute('INSERT INTO contracts(project_id,version,body) VALUES (?,?,?)',(project_id,version,body)); audit('contrato criado',str(project_id)); db().commit(); return redirect(url_for('project',project_id=project_id))
-    template = f"MINUTA PARA REVISÃO JURÍDICA\n\nCONTRATANTE: {p['client']}, {p['company'] or ''}, CPF/CNPJ: {p['document'] or '[preencher]'}\nCONTRATADA: HeisusCode, [preencher identificação e endereço]\n\nOBJETO: {p['name']} — {p['description'] or '[detalhar entregas]'}\nModelo: {p['model']}. Investimento: R$ {p['total_cents']/100:.2f}. Entrada: R$ {p['entry_cents']/100:.2f}. Restante: R$ {(p['total_cents']-p['entry_cents'])/100:.2f}.\nMensalidade acordada: R$ {p['monthly_cents']/100:.2f}. O período mensal começa na entrega.\n\n[Preencher prazo, serviços, vencimento, responsabilidades, domínio, hospedagem, suporte, direitos, cancelamento e condições acordadas.]\n\n[Local, data e assinaturas]"
+    template = f"MINUTA PARA REVISÃO JURÍDICA\n\nCONTRATANTE: {p['client']}, {p['company'] or ''}, CPF/CNPJ: {p['document'] or '[preencher]'}\nCONTRATADA: HeisusCode, [preencher identificação e endereço]\n\nOBJETO: {p['name']} — {p['description'] or '[detalhar entregas]'}\nModelo: {p['model']}. Investimento: R$ {p['total_cents']/100:.2f}. Entrada: R$ {p['entry_cents']/100:.2f}. Restante: R$ {(p['total_cents']-p['entry_cents'])/100:.2f}.\nMensalidade acordada: R$ {p['effective_monthly']/100:.2f}. O período mensal começa na entrega.\n\n[Preencher prazo, serviços, vencimento, responsabilidades, domínio, hospedagem, suporte, direitos, cancelamento e condições acordadas.]\n\n[Local, data e assinaturas]"
     if p['plan_name']:
         plan_text = f"\nPlano contratado: {p['plan_name']}. Prazo de referência: {p['plan_deadline'] or '[preencher]'}.\nServiços contratados: {p['contracted_services'] or '[preencher]'}.\n"
         template = template.replace('\n\n[Preencher prazo', plan_text + '\n[Preencher prazo', 1)

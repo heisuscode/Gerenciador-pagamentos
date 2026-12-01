@@ -169,9 +169,10 @@ def test_upgrade_existing_database(tmp_path):
         init_db()
         assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
         assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
-        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 8
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 9
         old_payment = db().execute('SELECT interest_cents,interest_rate_pct,interest_calculated_on FROM payments').fetchone()
         assert old_payment[:] == (100, None, None)
+        assert db().execute('SELECT imported,import_key FROM projects').fetchone()[:] == (0, None)
         assert db().execute('SELECT count(*) FROM active_payments').fetchone()[0] == 1
         assert db().execute('SELECT daily_rate_pct FROM finance_settings').fetchone()[0] == '5'
         legacy = db().execute('SELECT approval,checklist,approval_state,approval_date,approval_by FROM stages').fetchone()
@@ -597,3 +598,59 @@ def test_concurrent_void_only_once(client):
         assert sorted(pool.map(attempt, clients)) == [302, 409]
     with app.app_context():
         assert db().execute('SELECT count(*) FROM payment_voids').fetchone()[0] == 1
+
+def test_import_existing_and_future_conditions(client, monkeypatch):
+    import re
+    import app as module
+    import sqlite3
+    class FixedDate(date):
+        @classmethod
+        def today(cls): return cls(2024, 2, 1)
+    monkeypatch.setattr(module, 'date', FixedDate)
+    assert client.get('/projetos/existentes').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Cliente teste')
+    form = client.get('/projetos/existentes').get_data(as_text=True)
+    key = re.search(r'name="import_key" value="([^"]+)"', form).group(1)
+    values = dict(client_id='1', name='Existente', model='aluguel', status='entregue', total='200', entry='100', monthly='150', delivered='2024-01-31', first_due='2024-02-29', reason='Cadastro anterior', confirm='sim', import_key=key)
+    assert post(client, '/projetos/existentes', **values).status_code == 302
+    assert post(client, '/projetos/existentes', **values).status_code == 409
+    assert client.get('/projetos/1/condicoes').status_code == 200
+    assert client.post('/projetos/1/condicoes', data={'action': 'entrega'}).status_code == 403
+    with app.app_context():
+        assert db().execute('SELECT count(*) FROM charges').fetchone()[0] == 0
+        assert db().execute('SELECT count(*) FROM payments').fetchone()[0] == 0
+    for due in ('2024-02-29','2024-03-31','2024-04-30'):
+        assert post(client, '/projetos/1/condicoes', action='cobranca', kind='mensalidade', due=due, amount='150', reason='Importação', confirm='sim').status_code == 302
+    assert post(client, '/projetos/1/condicoes', action='cobranca', kind='mensalidade', due='2024-02-28', amount='150', reason='Repetida', confirm='sim').status_code == 409
+    assert post(client, '/projetos/1/condicoes', action='cobranca', kind='restante', due='2024-01-31', amount='100', reason='Importação', confirm='sim').status_code == 302
+    assert post(client, '/projetos/1/condicoes', action='entrega', delivered='2024-01-30', reason='Data correta', confirm='sim').status_code == 302
+    assert post(client, '/projetos/1/condicoes', action='entrega', delivered='2024-01-30', reason='Repetir', confirm='sim').status_code == 302
+    future = dict(action='futuro', effective_on='2024-02-02', first_due='2024-02-29', anchor_day='31', monthly='160', reason='Novo acordo', confirm='sim')
+    assert post(client, '/projetos/1/condicoes', **future).status_code == 302
+    assert post(client, '/projetos/1/condicoes', **future).status_code == 409
+    with app.app_context():
+        dues = [(r['due'],r['amount_cents']) for r in db().execute("SELECT due,amount_cents FROM charges WHERE kind='mensalidade' ORDER BY due")]
+        assert dues == [('2024-02-29',16000),('2024-03-31',16000),('2024-04-30',16000)]
+        assert db().execute("SELECT due FROM charges WHERE kind='restante'").fetchone()[0] == '2024-01-30'
+        assert db().execute('SELECT count(*) FROM rental_term_changes').fetchone()[0] == 1
+        assert db().execute('SELECT count(*) FROM project_financial_changes').fetchone()[0] == 7
+        with pytest.raises(sqlite3.IntegrityError): db().execute('DELETE FROM project_financial_changes')
+    assert 'Mensal R$ 150,00' in client.get('/projetos/1').get_data(as_text=True)
+    class LaterDate(date):
+        @classmethod
+        def today(cls): return cls(2024, 3, 1)
+    monkeypatch.setattr(module, 'date', LaterDate)
+    assert 'Mensal R$ 160,00' in client.get('/projetos/1').get_data(as_text=True)
+    with app.test_request_context('/'):
+        assert module.dashboard_data()['rental_monthly'] == 16000
+    monkeypatch.setattr(module, 'date', FixedDate)
+    assert post(client, '/cobrancas/4', principal='10', paid_on='2024-02-01', method='Pix').status_code == 302
+    assert post(client, '/projetos/1/condicoes', action='entrega', delivered='2024-01-29', reason='Correção', confirm='sim').status_code == 409
+    assert post(client, '/cobrancas/2', principal='10', paid_on='2024-02-01', method='Pix').status_code == 302
+    later = {**future, 'effective_on': '2024-02-03', 'monthly': '170'}
+    assert post(client, '/projetos/1/condicoes', **later).status_code == 409
+    with app.app_context():
+        assert db().execute("SELECT amount_cents FROM charges WHERE id=2").fetchone()[0] == 16000
