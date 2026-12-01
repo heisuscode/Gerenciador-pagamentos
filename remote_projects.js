@@ -6,6 +6,8 @@ import {projectSummary,costsBetween} from './finance.js';
 import {costCategories} from './projects.js';
 const query=async(db,sql,args=[])=> (await db.execute({sql,args})).rows.map(row=>({...row}));
 function bad(message='Dados inválidos',status=400){const e=new Error(message);e.status=status;throw e;}
+function localTodayDate(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+async function recordReceipt(tx,chargeId,amount,paidOn,method){await tx.execute({sql:"INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_applied) VALUES (?,?,0,?,?,?,0)",args:[chargeId,amount,paidOn,method,'Recebido no cadastro do projeto']});}
 export const listRemoteProjects=db=>query(db,'SELECT p.*, c.name client FROM projects p JOIN clients c ON c.id=p.client_id ORDER BY p.id DESC');
 export async function createRemoteProject(db,form){
  const client=Number(form.client_id),name=String(form.name??'').trim(),model=String(form.model??'');
@@ -14,6 +16,9 @@ export async function createRemoteProject(db,form){
  if(down>total||(model==='venda'&&monthly))bad();
  const due=dateValue(String(form.entry_due??''));if(!due)bad('Data inválida');
  const expected=dateValue(String(form.expected??'').trim()),site=checkedUrl(String(form.site??'')),repo=checkedUrl(String(form.repo??'')),planId=String(form.plan_id??'').trim();
+  const entryPaid=String(form.entry_paid??'')==='sim',restPaid=String(form.rest_paid??'')==='sim',today=localTodayDate(),methods=['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'];
+  const payDate=(raw,fallback)=>{const v=dateValue(String(raw??'').trim())||fallback;if(!v||v>today)bad('Data de pagamento inválida');return v;},payMethod=raw=>{const m=String(raw??'').trim();if(!methods.includes(m))bad('Forma de pagamento inválida');return m;};
+  const entryWhen={date:entryPaid?payDate(form.entry_paid_on,due):null,method:entryPaid?payMethod(form.entry_method):null},restWhen={date:restPaid?payDate(form.rest_paid_on,expected||due):null,method:restPaid?payMethod(form.rest_method):null};
  return withTransaction(db,async tx=>{
   if(!(await query(tx,'SELECT 1 FROM clients WHERE id=? AND active=1',[client])).length)bad('Cliente ativo obrigatório');
   const plan=planId?(await query(tx,'SELECT * FROM plans WHERE id=? AND active=1 AND deleted=0',[planId]))[0]:null;if(planId&&!plan)bad('Plano indisponível');
@@ -21,7 +26,10 @@ export async function createRemoteProject(db,form){
   const id=Number(result.lastInsertRowid);
   if(plan)await tx.execute({sql:'UPDATE projects SET plan_id=?,plan_name=?,plan_initial_cents=?,plan_monthly_cents=?,plan_deadline=?,contracted_services=? WHERE id=?',args:[plan.id,plan.name,plan.initial_cents,plan.monthly_cents,plan.deadline,String(form.contracted_services??'').trim()||plan.services,id]});
   for(const stage of ['Briefing','Design','Desenvolvimento','Testes','Entrega'])await tx.execute({sql:'INSERT INTO stages(project_id,name) VALUES (?,?)',args:[id,stage]});
-  await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'entrada',down,due]});
+  const entryCharge=Number((await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'entrada',down,due]})).lastInsertRowid);
+  if(entryPaid&&down>0)await recordReceipt(tx,entryCharge,down,entryWhen.date,entryWhen.method);
+  const restAmount=total-down;
+  if(restPaid&&restAmount>0){const restCharge=Number((await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'restante',restAmount,restWhen.date]})).lastInsertRowid);await recordReceipt(tx,restCharge,restAmount,restWhen.date,restWhen.method);}
   await tx.execute({sql:'INSERT INTO audit(event,details) VALUES (?,?)',args:['projeto criado',String(id)]});return id;
  });
 }

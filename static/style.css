@@ -112,6 +112,7 @@ form{display:grid;gap:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;align-items:end}
 .grid label:has(textarea),.grid>p,.grid>.alert{grid-column:1/-1}
 .grid>button{grid-column:1/-1;justify-self:start}
+.grid>p.pay-title{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:6px 0 -6px}
 label:has(>input[type=checkbox]){display:flex;align-items:center;gap:8px;font-weight:500}
 input[type=checkbox]{width:auto}
 .inline{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-bottom:16px}

@@ -7,7 +7,21 @@ function fail(message,status=400){const e=new Error(message);e.status=status;thr
 async function get(tx,sql,id){const r=await tx.execute({sql,args:[id]});if(!r.rows.length)fail('Não encontrado',404);return {...r.rows[0]};}
 async function audit(tx,event,data){await tx.execute({sql:'INSERT INTO audit(event,details) VALUES (?,?)',args:[event,typeof data==='string'?data:JSON.stringify(data)]});}
 function requiredDate(raw){const value=dateValue(String(raw??'').trim());if(!value)fail('Data inválida');return value;}
-export async function deliverRemoteProject(db,id,form){return withTransaction(db,async tx=>{const p=await get(tx,'SELECT * FROM projects WHERE id=?',id);if(p.status==='cancelado')fail('Projeto cancelado.',409);if(p.delivered)fail('Entrega já registrada.',409);const existing=await tx.execute({sql:"SELECT 1 FROM charges WHERE project_id=? AND kind IN ('restante','mensalidade') LIMIT 1",args:[id]});if(existing.rows.length)fail('Já existem cobranças; revisão manual necessária.',409);const delivery=requiredDate(form.delivered),firstRaw=String(form.first_due??''),first=p.model==='aluguel'?(firstRaw?requiredDate(firstRaw):installmentDay(delivery,1)):null;if(first&&first<delivery)fail('Vencimento anterior à entrega');await tx.execute({sql:'UPDATE projects SET delivered=?,first_due=?,status=? WHERE id=?',args:[delivery,first,'entregue',id]});await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'restante',p.total_cents-p.entry_cents,delivery]});if(first)for(let n=0;n<12;n++)await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'mensalidade',p.monthly_cents,firstRaw?installmentDay(first,n):installmentDay(delivery,n+1)]});await audit(tx,'entrega registrada',String(id));});}
+export async function deliverRemoteProject(db,id,form){
+ return withTransaction(db,async tx=>{
+  const p=await get(tx,'SELECT * FROM projects WHERE id=?',id);
+  if(p.status==='cancelado')fail('Projeto cancelado.',409);
+  if(p.delivered)fail('Entrega já registrada.',409);
+  const existing=(await tx.execute({sql:"SELECT kind FROM charges WHERE project_id=? AND cancelled=0 AND kind IN ('restante','mensalidade')",args:[id]})).rows.map(r=>String(r.kind));
+  if(existing.includes('mensalidade'))fail('Já existem cobranças; revisão manual necessária.',409);
+  const delivery=requiredDate(form.delivered),firstRaw=String(form.first_due??''),first=p.model==='aluguel'?(firstRaw?requiredDate(firstRaw):installmentDay(delivery,1)):null;
+  if(first&&first<delivery)fail('Vencimento anterior à entrega');
+  await tx.execute({sql:'UPDATE projects SET delivered=?,first_due=?,status=? WHERE id=?',args:[delivery,first,'entregue',id]});
+  if(!existing.includes('restante'))await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'restante',p.total_cents-p.entry_cents,delivery]});
+  if(first)for(let n=0;n<12;n++)await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'mensalidade',p.monthly_cents,firstRaw?installmentDay(first,n):installmentDay(delivery,n+1)]});
+  await audit(tx,'entrega registrada',String(id));
+ });
+}
 async function costAudit(tx,projectId,why,before,after,userId){await audit(tx,'custo do projeto',{id:projectId,usuario_id:userId,motivo:why,anterior:before,novo:after});}
 export async function addRemoteCost(db,projectId,form,userId){const v=costValues(form),why=reason(form);return withTransaction(db,async tx=>{await get(tx,'SELECT id FROM projects WHERE id=?',projectId);const r=await tx.execute({sql:`INSERT INTO project_costs(project_id,${fields.join(',')}) VALUES (?,${fields.map(()=>'?').join(',')})`,args:[projectId,...fields.map(k=>v[k])]});const id=Number(r.lastInsertRowid);await costAudit(tx,projectId,why,{}, {custo:id,...v},userId);return id;});}
 export async function editRemoteCost(db,id,form,userId){const v=costValues(form),why=reason(form);return withTransaction(db,async tx=>{const old=await get(tx,'SELECT * FROM project_costs WHERE id=? AND deleted=0',id),changed=fields.filter(k=>old[k]!==v[k]);if(changed.length){await tx.execute({sql:`UPDATE project_costs SET ${changed.map(k=>`${k}=?`).join(',')} WHERE id=?`,args:[...changed.map(k=>v[k]),id]});await costAudit(tx,old.project_id,why,{custo:id,...Object.fromEntries(changed.map(k=>[k,old[k]]))},{custo:id,...Object.fromEntries(changed.map(k=>[k,v[k]]))},userId);}return {project_id:old.project_id,changed:changed.length>0};});}
