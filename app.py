@@ -28,8 +28,10 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from finance import entry, installment_day, interest, money
 
 ROOT = Path(__file__).resolve().parent
+DEMO_PREVIEW = os.environ.get('HEISUS_DEMO_PREVIEW') == '1'
+DEFAULT_DB = '/tmp/heisus_demo.sqlite3' if DEMO_PREVIEW else str(ROOT / 'instance' / 'gestao.sqlite3')
 app = Flask(__name__)
-app.config.update(SECRET_KEY=os.environ.get('HEISUS_SECRET'), DATABASE=os.environ.get('HEISUS_DB', str(ROOT / 'instance' / 'gestao.sqlite3')), SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=os.environ.get('HEISUS_HTTPS') == '1', MAX_CONTENT_LENGTH=2 * 1024 * 1024)
+app.config.update(SECRET_KEY=os.environ.get('HEISUS_SECRET'), DATABASE=os.environ.get('HEISUS_DB', DEFAULT_DB), DEMO_PREVIEW=DEMO_PREVIEW, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=os.environ.get('HEISUS_HTTPS') == '1', MAX_CONTENT_LENGTH=2 * 1024 * 1024)
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
 def db():
@@ -91,10 +93,44 @@ def csrf():
     return session.setdefault('csrf', secrets.token_urlsafe(32))
 
 app.jinja_env.globals['csrf'] = csrf
+app.jinja_env.globals['demo_preview'] = lambda: bool(app.config.get('DEMO_PREVIEW'))
 app.jinja_env.filters['brl'] = lambda cents: f'R$ {int(cents or 0)/100:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+
+DEMO_EMAIL = 'demo@heisuscode.exemplo'
+DEMO_PASSWORD = 'DemoVisual2026!'
+
+def ensure_demo_preview():
+    init_db()
+    if db().execute('SELECT count(*) FROM users').fetchone()[0]:
+        return
+    today = date.today()
+    db().execute('INSERT INTO users(email,password_hash,role) VALUES (?,?,?)', (DEMO_EMAIL, generate_password_hash(DEMO_PASSWORD), 'admin'))
+    db().execute("UPDATE company_settings SET name=?,document=?,responsible=?,address=?,city_forum=?,email=?,phone=?,website=?,payment_instructions=? WHERE id=1", ('HeisusCode (Exemplo)', '00.000.000/0001-00', 'Responsável Exemplo', 'Av. Exemplo, 100 — Sala 2', 'São Paulo/SP', 'contato@heisuscode.exemplo', '+55 11 90000-0000', 'https://heisuscode.dev', 'Pix informativo de exemplo — não realizar pagamentos nesta prévia.'))
+    c1 = db().execute('INSERT INTO clients(name,company,document,phone,whatsapp,email,address,instagram,website,business_area,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)', ('Ana Clara (Exemplo)', 'Studio Aurora (Exemplo)', '12.345.678/0001-90', '11 91111-1111', '+55 11 91111-1111', 'ana@exemplo.invalid', 'Rua das Flores, 42 — Exemplo', 'https://instagram.com/studioauroraexemplo', 'https://aurora.exemplo.invalid', 'Arquitetura e Interiores', 'Cliente fictício para prévia visual.')).lastrowid
+    c2 = db().execute('INSERT INTO clients(name,company,document,phone,whatsapp,email,address,business_area,notes) VALUES (?,?,?,?,?,?,?,?,?)', ('Marcos Silva (Exemplo)', 'Café Cerrado (Exemplo)', '98.765.432/0001-10', '11 92222-2222', '+55 11 92222-2222', 'marcos@exemplo.invalid', 'Rua Central, 88 — Exemplo', 'Cafeteria artesanal', 'Cliente fictício para prévia visual.')).lastrowid
+    db().execute('INSERT INTO diagnostics(client_id,status,realized,requested,completed,sent,mobile,speed,google_presence,contact,positives,problems,suggestions,responsible,whatsapp,analyzed_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (c1, 'enviado', 1, (today - timedelta(days=45)).isoformat(), (today - timedelta(days=43)).isoformat(), (today - timedelta(days=42)).isoformat(), 'Bom', 'Média', 'Perfil básico', 'WhatsApp visível', 'Identidade visual forte', 'Carregamento lento no celular', 'Otimizar imagens e revisar estrutura', 'Equipe Exemplo', '+55 11 91111-1111', 'https://aurora.exemplo.invalid'))
+    db().execute('INSERT INTO diagnostics(client_id,status,realized,requested,responsible,whatsapp) VALUES (?,?,?,?,?,?)', (c2, 'pendente', 0, (today - timedelta(days=3)).isoformat(), 'Equipe Exemplo', '+55 11 92222-2222'))
+    p1 = db().execute('INSERT INTO projects(client_id,name,description,kind,model,status,total_cents,entry_cents,monthly_cents,expected,delivered,first_due,site,repo,plan_id,plan_name,plan_initial_cents,plan_monthly_cents,plan_deadline,contracted_services,domain_name,domain_renewal,hosting_provider,hosting_renewal,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (c1, 'Site Institucional Aurora (Exemplo)', 'Site institucional com portfólio e contato.', 'Site institucional', 'aluguel', 'entregue', 120000, 60000, 18000, (today - timedelta(days=35)).isoformat(), (today - timedelta(days=35)).isoformat(), (today - timedelta(days=5)).isoformat(), 'https://aurora.exemplo.invalid', 'https://github.com/heisuscode/Gerenciador-pagamentos', 1, 'Site Institucional — Aluguel (Exemplo)', 120000, 18000, '15 dias úteis', 'Layout responsivo, SEO básico, manutenção mensal e hospedagem', 'aurora-exemplo.com.br', (today + timedelta(days=10)).isoformat(), 'Provedor Exemplo', (today + timedelta(days=20)).isoformat(), 'Projeto fictício para visualização.')).lastrowid
+    for st_name in ('Diagnóstico', 'Proposta e Contrato', 'Design e Estrutura', 'Desenvolvimento', 'Publicação e Entrega'):
+        db().execute('INSERT INTO stages(project_id,name,status,started,completed,approval_state,approval_by,approval_date) VALUES (?,?,?,?,?,?,?,?)', (p1, st_name, 'concluída', (today - timedelta(days=40)).isoformat(), (today - timedelta(days=35)).isoformat(), 'aprovado', 'Ana Clara (Exemplo)', (today - timedelta(days=35)).isoformat()))
+    ch1 = db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p1, 'entrada', 60000, (today - timedelta(days=40)).isoformat())).lastrowid
+    db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_rate_pct,interest_calculated_on,interest_through_date,interest_suggested_cents,interest_applied) VALUES (?,?,?,?,?,?,?,?,?,?,?)', (ch1, 60000, 0, (today - timedelta(days=40)).isoformat(), 'Pix', 'Entrada exemplo', '5', (today - timedelta(days=40)).isoformat(), (today - timedelta(days=40)).isoformat(), 0, 0))
+    ch2 = db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p1, 'restante', 60000, (today - timedelta(days=30)).isoformat())).lastrowid
+    db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_rate_pct,interest_calculated_on,interest_through_date,interest_suggested_cents,interest_applied) VALUES (?,?,?,?,?,?,?,?,?,?,?)', (ch2, 60000, 0, (today - timedelta(days=30)).isoformat(), 'Pix', 'Restante exemplo', '5', (today - timedelta(days=30)).isoformat(), (today - timedelta(days=30)).isoformat(), 0, 0))
+    db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p1, 'mensalidade', 18000, (today - timedelta(days=5)).isoformat()))
+    db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p1, 'mensalidade', 18000, (today + timedelta(days=5)).isoformat()))
+    db().execute('INSERT INTO contracts(project_id,version,body,status) VALUES (?,?,?,?)', (p1, 1, 'MINUTA OPERACIONAL DE EXEMPLO — REVISÃO JURÍDICA NECESSÁRIA\n\nCONTRATANTE: Ana Clara (Exemplo)\nCONTRATADA: HeisusCode (Exemplo)\nOBJETO: Site Institucional Aurora (Exemplo)\nInvestimento: R$ 1.200,00; Mensalidade: R$ 180,00.', 'enviado'))
+    p2 = db().execute('INSERT INTO projects(client_id,name,description,kind,model,status,total_cents,entry_cents,monthly_cents,expected,plan_id,plan_name,plan_initial_cents,plan_monthly_cents,plan_deadline,contracted_services,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (c2, 'Landing Page Café Cerrado (Exemplo)', 'Página promocional de lançamento.', 'Landing page', 'venda', 'em desenvolvimento', 150000, 75000, 0, (today + timedelta(days=6)).isoformat(), 2, 'Negócio', 29990, 24990, '10 a 15 dias', 'Vitrine; até cinco páginas; design exclusivo; formulários; SEO aprimorado', 'Projeto fictício em andamento.')).lastrowid
+    for st_name, st_status in (('Diagnóstico', 'concluída'), ('Proposta e Contrato', 'concluída'), ('Design e Estrutura', 'em andamento'), ('Desenvolvimento', 'não iniciada'), ('Publicação e Entrega', 'não iniciada')):
+        db().execute('INSERT INTO stages(project_id,name,status,started) VALUES (?,?,?,?)', (p2, st_name, st_status, (today - timedelta(days=7)).isoformat() if st_status != 'não iniciada' else None))
+    ch3 = db().execute('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)', (p2, 'entrada', 75000, (today - timedelta(days=6)).isoformat())).lastrowid
+    db().execute('INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_rate_pct,interest_calculated_on,interest_through_date,interest_suggested_cents,interest_applied) VALUES (?,?,?,?,?,?,?,?,?,?,?)', (ch3, 75000, 0, (today - timedelta(days=6)).isoformat(), 'Pix', 'Entrada exemplo', '5', (today - timedelta(days=6)).isoformat(), (today - timedelta(days=6)).isoformat(), 0, 0))
+    db().commit()
 
 @app.before_request
 def security():
+    if app.config.get('DEMO_PREVIEW'):
+        ensure_demo_preview()
     if not app.config['SECRET_KEY'] or (not app.config.get('TESTING') and len(app.config['SECRET_KEY']) < 32):
         abort(503, 'Configure HEISUS_SECRET com pelo menos 32 caracteres antes de iniciar.')
     if request.method == 'POST':
@@ -106,7 +142,7 @@ def security():
         if not g.user or not g.user['active'] or session.get('session_version') != g.user['session_version']:
             session.clear()
             g.user = None
-    if request.endpoint not in ('login', 'static') and not g.user:
+    if request.endpoint not in ('login', 'demo_login', 'static') and not g.user:
         return redirect(url_for('login'))
 
 @app.after_request
@@ -241,6 +277,18 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for('login'))
+
+@app.post('/demo-entrar')
+def demo_login():
+    if not app.config.get('DEMO_PREVIEW'):
+        abort(404)
+    user = db().execute('SELECT * FROM users WHERE email=? AND active=1', (DEMO_EMAIL,)).fetchone()
+    if not user:
+        abort(503)
+    session.clear()
+    session['user_id'] = user['id']
+    session['session_version'] = user['session_version']
+    return redirect(url_for('dashboard'))
 
 @app.route('/minha-senha', methods=['GET', 'POST'])
 def change_password():

@@ -939,3 +939,24 @@ def test_admin_rbac_and_secret_length(client):
         assert app.test_client().get('/login').status_code == 503
     finally:
         app.config.update(previous)
+
+
+def test_demo_preview_mode(tmp_path):
+    previous = dict(app.config)
+    try:
+        app.config.update(TESTING=True, DEMO_PREVIEW=False, DATABASE=str(tmp_path / 'normal.sqlite3'), SECRET_KEY='s' * 40)
+        with app.app_context():
+            init_db()
+        c = app.test_client()
+        c.get('/login')
+        assert post(c, '/demo-entrar').status_code == 404
+        app.config.update(TESTING=True, DEMO_PREVIEW=True, DATABASE=str(tmp_path / 'demo.sqlite3'), SECRET_KEY='s' * 40)
+        demo = app.test_client()
+        login_html = demo.get('/login').get_data(as_text=True)
+        assert 'PRÉVIA VISUAL DEMONSTRATIVA' in login_html and '/demo-entrar' in login_html
+        assert post(demo, '/demo-entrar').status_code == 302
+        dash = demo.get('/').get_data(as_text=True)
+        assert 'PRÉVIA VISUAL DEMONSTRATIVA' in dash
+        assert 'Site Institucional Aurora (Exemplo)' in demo.get('/projetos').get_data(as_text=True)
+    finally:
+        app.config.update(previous)
