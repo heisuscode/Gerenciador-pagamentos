@@ -35,6 +35,10 @@ def close_db(_error):
 def init_db():
     Path(app.config['DATABASE']).parent.mkdir(parents=True, exist_ok=True)
     db().executescript((ROOT / 'schema.sql').read_text(encoding='utf-8'))
+    db().execute('CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY)')
+    if not db().execute('SELECT 1 FROM schema_migrations WHERE version=?', ('001_plans_cancellations',)).fetchone():
+        migration = (ROOT / 'migrations' / '001_plans_cancellations.sql').read_text(encoding='utf-8')
+        db().executescript('BEGIN IMMEDIATE;\n' + migration + "\nINSERT INTO schema_migrations(version) VALUES ('001_plans_cancellations');\nCOMMIT;")
     db().commit()
 
 def csrf():
@@ -181,6 +185,104 @@ def change_history(kind, item_id):
             continue
     return result
 
+@app.route('/planos', methods=['GET', 'POST'])
+def plans():
+    if request.method == 'POST':
+        name = request.form.get('name', '').strip()
+        deadline = request.form.get('deadline', '').strip()
+        if not name or not deadline:
+            abort(400, 'Nome e prazo são obrigatórios')
+        values = (name, cents(request.form.get('initial', '')), cents(request.form.get('monthly', '')), deadline, request.form.get('services', '').strip())
+        cur = db().execute('INSERT INTO plans(name,initial_cents,monthly_cents,deadline,services) VALUES (?,?,?,?,?)', values)
+        audit('plano criado', json.dumps({'id': cur.lastrowid, 'usuario_id': session['user_id']}, ensure_ascii=False))
+        db().commit()
+        return redirect(url_for('plans'))
+    return render_template('plans.html', plans=db().execute('SELECT * FROM plans WHERE deleted=0 ORDER BY id').fetchall())
+
+@app.route('/planos/<int:plan_id>/editar', methods=['GET', 'POST'])
+def edit_plan(plan_id):
+    item = row('SELECT * FROM plans WHERE id=? AND deleted=0', (plan_id,))
+    if request.method == 'POST':
+        reason = request.form.get('reason', '').strip()
+        name = request.form.get('name', '').strip()
+        deadline = request.form.get('deadline', '').strip()
+        active = request.form.get('active')
+        if not reason or not name or not deadline or active not in ('0', '1'):
+            abort(400, 'Dados inválidos')
+        changes = {'name': name, 'initial_cents': cents(request.form.get('initial', '')), 'monthly_cents': cents(request.form.get('monthly', '')), 'deadline': deadline, 'services': request.form.get('services', '').strip(), 'active': int(active)}
+        db().execute('UPDATE plans SET name=:name,initial_cents=:initial_cents,monthly_cents=:monthly_cents,deadline=:deadline,services=:services,active=:active WHERE id=:id', {**changes, 'id': plan_id})
+        record_change('plano alterado', item, reason, changes)
+        db().commit()
+        return redirect(url_for('edit_plan', plan_id=plan_id))
+    return render_template('edit_plan.html', item=item, history=change_history('plano alterado', plan_id))
+
+@app.post('/planos/<int:plan_id>/excluir')
+def delete_plan(plan_id):
+    item = row('SELECT * FROM plans WHERE id=? AND deleted=0', (plan_id,))
+    reason = request.form.get('reason', '').strip()
+    if not reason or request.form.get('confirm') != 'sim':
+        abort(400, 'Confirmação e motivo obrigatórios')
+    db().execute('UPDATE plans SET deleted=1,active=0 WHERE id=?', (plan_id,))
+    record_change('plano excluído', item, reason, {'deleted': 1, 'active': 0})
+    db().commit()
+    return redirect(url_for('plans'))
+
+def cancellation_context(project_id):
+    project = row('SELECT p.*,c.name client FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?', (project_id,))
+    if project['model'] != 'aluguel':
+        abort(400, 'Cancelamento disponível somente para aluguel')
+    charges = db().execute("SELECT c.*, c.amount_cents-coalesce((SELECT sum(principal_cents) FROM payments WHERE charge_id=c.id),0) balance FROM charges c WHERE c.project_id=? AND c.kind='mensalidade' AND c.cancelled=0 ORDER BY c.due", (project_id,)).fetchall()
+    cancellations = db().execute('SELECT * FROM cancellations WHERE project_id=? ORDER BY id DESC', (project_id,)).fetchall()
+    return project, charges, cancellations
+
+@app.route('/projetos/<int:project_id>/cancelamento', methods=['GET', 'POST'])
+def cancellation(project_id):
+    project, charges, cancellations = cancellation_context(project_id)
+    if request.method == 'POST':
+        notice = iso(request.form.get('notice_date'))
+        desired = iso(request.form.get('desired_date'))
+        if desired < notice or not request.form.get('treatment', '').strip():
+            abort(400, 'Datas ou tratamento inválidos')
+        if any(c['status'] != 'encerrado' for c in cancellations) or project['status'] == 'cancelado':
+            abort(409, 'Já existe cancelamento para este projeto')
+        try:
+            cur = db().execute("INSERT INTO cancellations(project_id,notice_date,desired_date,status,notes,treatment) VALUES (?,?,?,'solicitado',?,?)", (project_id, notice, desired, request.form.get('notes', '').strip(), request.form['treatment'].strip()))
+            audit('cancelamento solicitado', json.dumps({'id': cur.lastrowid, 'projeto_id': project_id, 'usuario_id': session['user_id']}, ensure_ascii=False))
+            db().commit()
+        except sqlite3.IntegrityError:
+            db().rollback()
+            abort(409, 'Já existe cancelamento em aberto')
+        return redirect(url_for('cancellation', project_id=project_id))
+    histories = {c['id']: change_history('cancelamento alterado', c['id']) + change_history('cancelamento encerrado', c['id']) for c in cancellations}
+    return render_template('cancellation.html', project=project, charges=charges, cancellations=cancellations, histories=histories, date=date, today=date.today().isoformat())
+
+@app.post('/cancelamentos/<int:cancellation_id>/situacao')
+def cancellation_status(cancellation_id):
+    item = row('SELECT * FROM cancellations WHERE id=?', (cancellation_id,))
+    status = request.form.get('status')
+    reason = request.form.get('reason', '').strip()
+    if not reason or status not in ('solicitado', 'em análise', 'agendado') or item['status'] == 'encerrado':
+        abort(400, 'Situação ou motivo inválido')
+    db().execute('UPDATE cancellations SET status=? WHERE id=? AND status != ?', (status, cancellation_id, 'encerrado'))
+    record_change('cancelamento alterado', item, reason, {'status': status})
+    db().commit()
+    return redirect(url_for('cancellation', project_id=item['project_id']))
+
+@app.post('/cancelamentos/<int:cancellation_id>/encerrar')
+def close_cancellation(cancellation_id):
+    item = row('SELECT * FROM cancellations WHERE id=?', (cancellation_id,))
+    reason = request.form.get('reason', '').strip()
+    effective = iso(request.form.get('effective_date'))
+    if not reason or request.form.get('confirm') != 'sim' or effective < item['notice_date'] or effective > date.today().isoformat():
+        abort(400, 'Confirmação, motivo ou data inválidos')
+    cur = db().execute("UPDATE cancellations SET status='encerrado',effective_date=?,closing_reason=? WHERE id=? AND status!='encerrado'", (effective, reason, cancellation_id))
+    if cur.rowcount != 1:
+        abort(409, 'Cancelamento já encerrado')
+    db().execute("UPDATE projects SET status='cancelado' WHERE id=?", (item['project_id'],))
+    record_change('cancelamento encerrado', item, reason, {'status': 'encerrado', 'effective_date': effective, 'closing_reason': reason})
+    db().commit()
+    return redirect(url_for('cancellation', project_id=item['project_id']))
+
 @app.route('/diagnosticos/<int:diagnostic_id>/editar', methods=['GET', 'POST'])
 def edit_diagnostic(diagnostic_id):
     item = row('SELECT * FROM diagnostics WHERE id=?', (diagnostic_id,))
@@ -256,6 +358,7 @@ def stage(stage_id):
 @app.post('/projetos/<int:project_id>/entrega')
 def deliver(project_id):
     p = row('SELECT * FROM projects WHERE id=?', (project_id,))
+    if p['status'] == 'cancelado': abort(409, 'Projeto cancelado.')
     if p['delivered']: abort(409, 'Entrega já registrada; correção ainda não implementada.')
     delivery = date.fromisoformat(iso(request.form.get('delivered')))
     first_value = request.form.get('first_due')

@@ -111,3 +111,59 @@ def test_project_and_diagnostic_corrections(client):
         assert history[0]['anterior']['name'] == 'Antes' and history[0]['novo']['name'] == 'Novo'
         assert history[1]['anterior']['mobile'] == 'Antes' and history[1]['novo']['mobile'] == 'Depois'
         assert all(h['motivo'] == 'Correção' and h['usuario_id'] == 1 for h in history)
+
+def test_plans_migration_and_edit(client):
+    assert client.get('/planos').status_code == 302
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/planos')
+    assert post(client, '/planos/1/editar', name='Vitrine', initial='200', monthly='150', deadline='5 dias', active='1', reason='').status_code == 400
+    assert post(client, '/planos/1/editar', name='Vitrine novo', initial='200', monthly='150', deadline='5 dias', active='0', reason='Revisão').status_code == 302
+    assert post(client, '/planos/2/excluir', reason='Retirado').status_code == 400
+    assert post(client, '/planos/2/excluir', reason='Retirado', confirm='sim').status_code == 302
+    assert post(client, '/planos', name='Novo', initial='500', monthly='50', deadline='7 dias').status_code == 302
+    with app.app_context():
+        init_db()
+        assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 4
+        assert db().execute('SELECT name,active FROM plans WHERE id=1').fetchone()[:] == ('Vitrine novo', 0)
+        assert db().execute('SELECT deleted FROM plans WHERE id=2').fetchone()[0] == 1
+
+def test_cancellation_preserves_financial_history(client):
+    client.get('/login')
+    post(client, '/login', email='admin@example.test', password='uma senha longa de teste')
+    client.get('/')
+    post(client, '/clientes', name='Pessoa')
+    post(client, '/projetos', client_id='1', name='Site', model='aluguel', total='200', monthly='150', entry_due='2025-01-01')
+    post(client, '/projetos/1/contrato', body='Contrato preservado')
+    post(client, '/projetos/1/entrega', delivered='2025-01-01')
+    post(client, '/cobrancas/3', principal='25', paid_on='2025-02-01', method='Pix')
+    assert post(client, '/projetos/1/cancelamento', notice_date='2025-01-10', desired_date='2025-01-09', treatment='Acordado').status_code == 400
+    assert post(client, '/projetos/1/cancelamento', notice_date='2025-01-10', desired_date='2025-01-15', treatment='Acordado').status_code == 302
+    assert 'inferior a sete dias' in client.get('/projetos/1/cancelamento').get_data(as_text=True)
+    assert post(client, '/projetos/1/cancelamento', notice_date='2025-01-10', desired_date='2025-01-20', treatment='Acordado').status_code == 409
+    assert post(client, '/cancelamentos/1/situacao', status='agendado', reason='Agendamento').status_code == 302
+    assert post(client, '/cancelamentos/1/encerrar', effective_date='2025-01-15', reason='Fim').status_code == 400
+    assert post(client, '/cancelamentos/1/encerrar', effective_date='2999-01-01', reason='Fim', confirm='sim').status_code == 400
+    assert post(client, '/cancelamentos/1/encerrar', effective_date='2025-01-15', reason='Fim', confirm='sim').status_code == 302
+    assert post(client, '/cancelamentos/1/encerrar', effective_date='2025-01-15', reason='Fim', confirm='sim').status_code == 409
+    with app.app_context():
+        assert db().execute('SELECT count(*) FROM charges').fetchone()[0] == 14
+        assert db().execute('SELECT sum(cancelled) FROM charges').fetchone()[0] == 0
+        assert db().execute('SELECT principal_cents FROM payments').fetchone()[0] == 2500
+        assert db().execute('SELECT body FROM contracts').fetchone()[0] == 'Contrato preservado'
+        assert db().execute('SELECT status FROM projects').fetchone()[0] == 'cancelado'
+
+def test_upgrade_existing_database(tmp_path):
+    import sqlite3
+    from pathlib import Path
+    path = tmp_path / 'old.sqlite'
+    with sqlite3.connect(path) as old:
+        old.executescript(Path('schema.sql').read_text(encoding='utf-8'))
+        old.execute("INSERT INTO clients(name) VALUES ('Cliente anterior')")
+    app.config.update(TESTING=True, SECRET_KEY='x'*40, DATABASE=str(path))
+    with app.app_context():
+        init_db()
+        init_db()
+        assert db().execute('SELECT name FROM clients').fetchone()[0] == 'Cliente anterior'
+        assert db().execute('SELECT count(*) FROM plans').fetchone()[0] == 3
+        assert db().execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 1
