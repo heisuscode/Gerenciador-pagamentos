@@ -24,6 +24,32 @@ test('detalhes reúnem saldos, etapas e resumo de custos',()=>{
  }finally{db.close();}
 });
 
+test('resumo destaca mensalidade aberta e ignora cobranças canceladas e quitadas',()=>{
+ const db=openDatabase(':memory:');try{
+  db.prepare('INSERT INTO clients(name) VALUES (?)').run('Cliente');
+  const id=createProject(db,{client_id:'1',name:'Site',model:'aluguel',total:'200',monthly:'50',entry_due:'2025-01-01'});
+  const insert=db.prepare('INSERT INTO charges(project_id,kind,amount_cents,due,cancelled) VALUES (?,?,?,?,?)');
+  insert.run(id,'mensalidade',5000,'2025-02-01',1);
+  insert.run(id,'mensalidade',5000,'2025-03-01',0);
+  insert.run(id,'mensalidade',5000,'2025-04-01',0);
+  db.prepare("INSERT INTO payments(charge_id,principal_cents,paid_on,method) VALUES (3,5000,'2025-03-01','Pix')").run();
+  const d=projectDetails(db,id,'2025-03-15');
+  assert.equal(d.nextMonthly.due,'2025-04-01');assert.equal(d.openBalance,15000);
+  assert.equal(d.summary.received,5000);
+ }finally{db.close();}
+});
+
+test('lista mostra valor da mensalidade vigente sem antecipar mudança futura',()=>{
+ const db=openDatabase(':memory:');try{
+  db.prepare("INSERT INTO users(email,password_hash) VALUES ('admin@example.test','x')").run();
+  db.prepare("INSERT INTO clients(name) VALUES ('Cliente')").run();
+  const id=createProject(db,{client_id:'1',name:'Site',model:'aluguel',total:'200',monthly:'50',entry_due:'2025-01-01'});
+  db.prepare("INSERT INTO rental_term_changes(project_id,effective_on,first_due,anchor_day,monthly_cents,reason,user_id) VALUES (?,'2025-06-01','2025-06-10',10,7000,'Ajuste',1)").run(id);
+  assert.equal(listProjects(db,'2025-05-01')[0].effective_monthly,5000);
+  assert.equal(listProjects(db,'2025-06-01')[0].effective_monthly,7000);
+ }finally{db.close();}
+});
+
 
 test('edição de projeto registra histórico e valida domínio e hospedagem',()=>{const db=openDatabase(':memory:');try{db.prepare('INSERT INTO clients(name) VALUES (?)').run('Pessoa');const id=createProject(db,{client_id:'1',name:'Site',model:'venda',total:'200',entry_due:'2025-01-01'});
  assert.throws(()=>editProject(db,id,{name:'Novo',reason:'',domain_name:'example.com'},1));assert.throws(()=>editProject(db,id,{name:'Novo',reason:'Correção',domain_renewal:'2025-01-01'},1));

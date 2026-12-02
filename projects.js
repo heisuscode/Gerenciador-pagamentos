@@ -2,7 +2,12 @@
 import {checkedUrl} from './clients.js';
 import {dateValue} from './diagnostics.js';
 function bad(message='Dados inválidos'){const e=new Error(message);e.status=400;throw e;}
-export function listProjects(db){return db.prepare('SELECT p.*, c.name client FROM projects p JOIN clients c ON c.id=p.client_id ORDER BY p.id DESC').all();}
+export function chargeOverview(charges){
+ const open=charges.filter(c=>!c.cancelled && c.amount_cents>c.paid);
+ return {openBalance:open.reduce((sum,c)=>sum+c.amount_cents-c.paid,0),nextMonthly:open.find(c=>c.kind==='mensalidade') || null};
+}
+export const projectListSql=`SELECT p.*, c.name client, coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id ORDER BY p.id DESC`;
+export function listProjects(db,today=new Date().toLocaleDateString('en-CA')){return db.prepare(projectListSql).all(today);}
 export function createProject(db,form){
  const client=Number(form.client_id),name=String(form.name ?? '').trim(),model=String(form.model ?? '');
  if(!Number.isSafeInteger(client) || client<=0 || !db.prepare('SELECT 1 FROM clients WHERE id=? AND active=1').get(client))bad('Cliente ativo obrigatório');
@@ -43,7 +48,7 @@ export function projectDetails(db,id,today){
  summary.forecast_profit=summary.forecast_revenue-summary.forecast_costs;
  const stages=db.prepare('SELECT * FROM stages WHERE project_id=?').all(id),charges=db.prepare('SELECT c.*,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c WHERE project_id=? ORDER BY due').all(id);
  const cost_history=[];for(const r of db.prepare('SELECT details,created_at FROM audit WHERE event=? ORDER BY id DESC').all('custo do projeto')){try{const d=JSON.parse(r.details);if(d && d.id===id)cost_history.push({created_at:r.created_at,...d});}catch{}}
- return {p,safe_links,costs,summary,cost_history,cost_categories:costCategories,stages,charges,contracts:db.prepare('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC').all(id),today,overdue:charges.filter(c=>!c.cancelled && c.due<today && c.amount_cents>c.paid).length,completedStages:stages.filter(s=>s.status==='concluída').length};
+ return {p,safe_links,costs,summary,cost_history,cost_categories:costCategories,stages,charges,...chargeOverview(charges),contracts:db.prepare('SELECT * FROM contracts WHERE project_id=? ORDER BY version DESC').all(id),today,overdue:charges.filter(c=>!c.cancelled && c.due<today && c.amount_cents>c.paid).length,completedStages:stages.filter(s=>s.status==='concluída').length};
 }
 
 import {domainToASCII} from 'node:url';

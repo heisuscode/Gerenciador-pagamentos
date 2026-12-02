@@ -1,3 +1,20 @@
+// Mostra dados de pagamento apenas quando o recebimento já ocorreu.
+document.querySelectorAll('form').forEach(form => {
+  for (const kind of ['entry','rest']) {
+    const select = form.elements[kind + '_paid'];
+    if (!select) continue;
+    const fields = [form.elements[kind + '_paid_on'], form.elements[kind + '_method']].filter(Boolean);
+    const update = () => fields.forEach(field => { field.closest('label').hidden = select.value !== 'sim'; });
+    select.addEventListener('change', update);
+    update();
+  }
+  const model=form.elements.model, monthly=form.elements.monthly;
+  if (model && monthly) {
+    const update=()=>{ const sale=model.value==='venda'; monthly.disabled=sale; monthly.closest('label').hidden=sale; };
+    model.addEventListener('change',update); update();
+  }
+});
+
 // Abas: qualquer [data-tabs] vira barra de abas a partir dos filhos [data-tab="Rótulo"].
 // Sem JS, todo o conteúdo continua visível. A aba aberta é lembrada por página (sessionStorage)
 // e pode ser escolhida pelo #id na URL. Setas ←/→ trocam de aba.

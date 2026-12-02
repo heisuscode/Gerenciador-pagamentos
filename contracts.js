@@ -4,8 +4,18 @@ function get(db,sql,...args){const v=db.prepare(sql).get(...args);if(!v)fail('N�
 function tx(db,fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x;}catch(e){db.exec('ROLLBACK');throw e;}}
 function audit(db,event,details){db.prepare('INSERT INTO audit(event,details) VALUES (?,?)').run(event,typeof details==='string'?details:JSON.stringify(details));}
 const money=n=>'R$ '+(Number(n || 0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-export function contractDraft(db,id,today,copyId=null){
- const p=get(db,'SELECT p.*,c.name client,c.company,c.document,c.address client_address,c.email client_email,c.phone client_phone,c.whatsapp client_whatsapp,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?',today,id);
+export function applyContractData(project, form) {
+ const p={...project};
+ if (!form) return p;
+ for (const [field,key] of [['contract_document','document'],['contract_address','client_address'],['contract_phone','client_phone']]) {
+  const value=String(form[field] ?? '').trim();
+  if (value.length > (field === 'contract_address' ? 1000 : 254)) fail('Dado contratual muito longo');
+  p[key]=value;
+ }
+ return p;
+}
+export function contractDraft(db,id,today,copyId=null,form=null){
+ const p=applyContractData(get(db,'SELECT p.*,c.name client,c.company,c.document,c.address client_address,c.email client_email,c.phone client_phone,c.whatsapp client_whatsapp,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?',today,id),form);
  const company=get(db,'SELECT * FROM company_settings WHERE id=?',1),missing=Object.entries(companyFields).filter(([k])=>!company[k]).map(([,v])=>'Empresa: '+v);
  const labels={client:'nome',company:'empresa',document:'CPF/CNPJ',client_address:'endereço',client_email:'e-mail',client_phone:'telefone',client_whatsapp:'WhatsApp'};missing.push(...Object.entries(labels).filter(([k])=>!p[k]).map(([,v])=>'Cliente: '+v));
  const v=x=>x?String(x):'[preencher]',ref=x=>x===null?'[preencher]':money(x),rate=db.prepare('SELECT daily_rate_pct FROM finance_settings WHERE id=1').get().daily_rate_pct;
@@ -22,7 +32,7 @@ Instruções de pagamento informativas: ${v(company.payment_instructions)}.
 [Revisar prazo, serviços, vencimentos, responsabilidades, domínio, hospedagem, suporte, direitos, cancelamento e condições acordadas.]
 [Local, data e assinaturas]`;
  if(copyId)body=get(db,'SELECT body FROM contracts WHERE id=? AND project_id=?',copyId,id).body;
- return {p,body,missing,copying:Boolean(copyId)};
+ return {p,body,missing,copying:Boolean(copyId),prepared:Boolean(form)};
 }
 export function createContract(db,projectId,body){body=String(body ?? '').trim();if(!body)fail();return tx(db,()=>{get(db,'SELECT id FROM projects WHERE id=?',projectId);const version=db.prepare('SELECT coalesce(max(version),0)+1 version FROM contracts WHERE project_id=?').get(projectId).version;const id=Number(db.prepare('INSERT INTO contracts(project_id,version,body) VALUES (?,?,?)').run(projectId,version,body).lastInsertRowid);audit(db,'contrato criado',String(projectId));return id;});}
 export function contractInfo(db,id,today){const c=get(db,'SELECT c.id,c.project_id,c.version,c.status,c.created_at,c.generated_on,c.sent_on,c.signed_on,c.signed_sha256,p.name project FROM contracts c JOIN projects p ON p.id=c.project_id WHERE c.id=?',id),validations=db.prepare('SELECT * FROM contract_validations WHERE contract_id=? ORDER BY id DESC').all(id),history=[];for(const r of db.prepare('SELECT details,created_at FROM audit WHERE event=? ORDER BY id DESC').all('contrato alterado')){try{const d=JSON.parse(r.details);if(d && d.id===id)history.push({created_at:r.created_at,...d});}catch{}}return {c,validations,history,today};}

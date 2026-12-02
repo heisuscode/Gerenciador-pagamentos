@@ -13,6 +13,12 @@
 
 <div data-tabs>
 <section data-tab="Visão geral" id="visao">
+  <div class="kpis">
+    <article class="panel kpi"><span>Recebido até hoje</span><strong class="num">{{ summary.received|brl }}</strong><small>Pagamentos efetivos, incluindo juros</small></article>
+    <article class="panel kpi"><span>Lucro até hoje</span><strong class="num">{{ summary.profit|brl }}</strong><small>Recebido menos custos registrados</small></article>
+    <a class="panel kpi" href="#financeiro"><span>Cobranças em aberto</span><strong class="num">{{ openBalance|brl }}</strong><small>Somente cobranças já criadas</small></a>
+    <a class="panel kpi" href="#financeiro"><span>Mensalidade em aberto</span><strong>{% if nextMonthly %}{{ nextMonthly.due }}{% else %}—{% endif %}</strong><small>{% if nextMonthly %}{{ (nextMonthly.amount_cents-nextMonthly.paid)|brl }} a receber{% else %}Nenhuma registrada em aberto{% endif %}</small></a>
+  </div>
   <div class="cols">
     <section class="panel"><h2>Plano contratado</h2>
       {% if p.plan_name %}<dl class="kv"><dt>Plano</dt><dd>{{ p.plan_name }}</dd><dt>Referência</dt><dd>{{ p.plan_initial_cents|brl }} inicial e {{ p.plan_monthly_cents|brl }}/mês</dd><dt>Prazo</dt><dd>{{ p.plan_deadline }}</dd><dt>Serviços</dt><dd>{{ p.contracted_services or "não informados" }}</dd></dl>{% else %}<p class="empty">Sem plano vinculado.</p>{% endif %}

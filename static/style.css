@@ -105,6 +105,7 @@ details.alert-group{border-left:4px solid var(--line-2)}
 
 /* Formulários */
 label{display:grid;gap:6px;color:var(--text);font-size:13px;font-weight:600}
+label[hidden]{display:none}
 input,select,textarea{width:100%;border:1px solid var(--line-2);background:var(--bg);border-radius:8px;padding:9px 11px;color:var(--text);font:inherit;font-weight:400}
 textarea{resize:vertical;min-height:80px}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:0;border-color:var(--accent)}
@@ -254,6 +255,10 @@ kbd{font:600 11px var(--display);color:var(--soft);border:1px solid var(--line-2
 .hbars svg{width:100%;height:8px;background:#bad6f70f;border-radius:2px}
 .hbars .num{color:var(--muted);font-size:13px;text-align:right}
 .meta{color:var(--muted);font-size:13px}
+.form-details{grid-column:1/-1;border:1px solid var(--line);border-radius:10px;padding:14px}
+.form-details summary{cursor:pointer;font-weight:600}
+.form-details[open] summary{margin-bottom:14px}
+.form-details .grid{margin-top:12px}
 
 /* ---- Tabelas ---- */
 .table th:first-child,.table td:first-child{position:sticky;left:0;background:var(--surface);z-index:1}

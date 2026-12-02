@@ -4,6 +4,23 @@ import request from 'supertest';
 import { openDatabase } from '../database.js';
 import { createApp } from '../server.js';
 const hash = 'scrypt:32768:8:1$iURpz2YebQaFOWnG$5aedf5bf2d203095e31a1311f71ac1067ff96b8315b16611a59a48ef7ccfc5c2a06babfbb074a00de143e207d5d4076083349909b6a540707e6a8885ac083ee4';
+test('dados documentais informados no contrato entram na minuta sem alterar o cliente', async () => {
+ const db=openDatabase(':memory:'); try {
+  db.prepare('INSERT INTO users(email,password_hash) VALUES (?,?)').run('teste@example.test',hash);
+  db.prepare('INSERT INTO clients(name,document,address) VALUES (?,?,?)').run('Pessoa','documento antigo','endereço antigo');
+  db.prepare("INSERT INTO projects(client_id,name,model,status,total_cents,entry_cents) VALUES (1,'Projeto','venda','aguardando entrada',10000,5000)").run();
+  const agent=request.agent(createApp({db,secret:'a'.repeat(40)}));
+  let page=await agent.get('/login');let csrf=page.text.match(/name="csrf" value="([^"]+)"/)[1];
+  await agent.post('/login').type('form').send({csrf,email:'teste@example.test',password:'test-password-example'});
+  page=await agent.get('/projetos/1/contrato');assert.match(page.text,/name="contract_document"/);csrf=page.text.match(/name="csrf" value="([^"]+)"/)[1];
+  page=await agent.post('/projetos/1/contrato').type('form').send({csrf,action:'preparar',contract_document:'123.456',contract_address:'Rua Exemplo',contract_phone:'1234567890'});
+  assert.equal(page.status,200);assert.match(page.text,/CPF\/CNPJ: 123\.456/);assert.match(page.text,/endereço: Rua Exemplo/);
+  assert.equal(db.prepare('SELECT document FROM clients WHERE id=1').get().document,'documento antigo');
+  assert.equal(db.prepare('SELECT count(*) n FROM contracts').get().n,0);
+  assert.equal((await agent.post('/projetos/1/contrato').type('form').send({csrf,body:'Minuta revisada 123.456'})).status,302);
+  assert.equal(db.prepare('SELECT body FROM contracts').get().body,'Minuta revisada 123.456');
+ } finally {db.close();}
+});
 test('login usa a tela original, exige CSRF e protege as rotas', async () => {
   const db = openDatabase(':memory:');
   try {

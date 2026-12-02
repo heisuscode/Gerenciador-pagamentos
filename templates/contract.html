@@ -1,1 +1,15 @@
-{% extends 'base.html' %}{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('project', project_id=p.id) }}">{{ p.name }}</a><span>Nova minuta</span>{% endblock %}{% block content %}<div class="heading"><div><p class="eyebrow">{{ p.name }}</p><h1>Minuta de contrato</h1></div></div><div class="alert warn"><div><p>Revise e complete todos os dados e cláusulas antes de usar. Cada salvamento cria uma versão preservada. Revisão jurídica necessária.</p></div></div>{% if copying %}<div class="alert info"><div><p>Cópia de versão anterior; os dados configurados não substituem seu conteúdo.</p></div></div>{% endif %}{% if missing %}<div class="alert danger"><div><p>Dados cadastrais recomendados ausentes:</p><ul>{% for item in missing %}<li>{{ item }}</li>{% endfor %}</ul></div></div>{% endif %}<section class="panel"><form method="post"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Conteúdo editável<textarea name="body" rows="25" required>{{ body }}</textarea></label><button>Salvar nova versão</button></form></section>{% endblock %}
+{% extends 'base.html' %}
+{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('project', project_id=p.id) }}">{{ p.name }}</a><span>Nova minuta</span>{% endblock %}
+{% block content %}
+<div class="heading"><div><p class="eyebrow">{{ p.name }}</p><h1>Minuta de contrato</h1></div></div>
+<div class="alert warn"><div><p>Revise todos os dados e cláusulas antes de usar. Cada salvamento cria uma versão. A minuta requer revisão jurídica.</p></div></div>
+{% if copying %}<div class="alert info"><div><p>Você está copiando uma versão anterior. Edite o texto abaixo.</p></div></div>{% else %}
+<section class="panel"><h2>Dados para o contrato</h2><p class="sub">Preencha os dados e atualize a minuta antes de editar o texto. Atualizar novamente recria o texto; os dados não alteram o cadastro do cliente.</p>
+<form method="post" class="grid"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="action" value="preparar">
+<label>CPF ou CNPJ<input name="contract_document" maxlength="254" value="{{ p.document or '' }}"></label>
+<label>Endereço<input name="contract_address" maxlength="1000" value="{{ p.client_address or '' }}"></label>
+<label>Telefone<input name="contract_phone" maxlength="254" value="{{ p.client_phone or '' }}"></label>
+<button>{{ 'Atualizar minuta com estes dados' if prepared else 'Preparar minuta' }}</button></form></section>{% endif %}
+{% if missing %}<details class="panel"><summary>Dados recomendados ainda não informados ({{ missing|length }})</summary><ul>{% for item in missing %}<li>{{ item }}</li>{% endfor %}</ul></details>{% endif %}
+{% if prepared or copying %}<section class="panel"><h2>Revise a minuta</h2><p class="sub">Você pode editar o texto antes de salvar.</p><form method="post"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Conteúdo do contrato<textarea name="body" rows="25" required>{{ body }}</textarea></label><button>Salvar nova versão</button></form></section>{% endif %}
+{% endblock %}

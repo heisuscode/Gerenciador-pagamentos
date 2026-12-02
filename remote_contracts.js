@@ -1,4 +1,5 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
+import {applyContractData} from './contracts.js';
 import {PDFDocument,StandardFonts} from 'pdf-lib';
 import {withTransaction} from './remote_database.js';import {companyFields} from './settings.js';import {dateValue} from './diagnostics.js';
 function fail(message='Invalid data',status=400){const e=new Error(message);e.status=status;throw e;}
@@ -6,8 +7,8 @@ async function rows(db,sql,args=[]){return (await db.execute({sql,args})).rows.m
 async function get(db,sql,...args){const value=(await rows(db,sql,args))[0];if(!value)fail('Not found',404);return value;}
 async function audit(db,event,details){await db.execute({sql:'INSERT INTO audit(event,details) VALUES (?,?)',args:[event,typeof details==='string'?details:JSON.stringify(details)]});}
 const money=n=>'R$ '+(Number(n || 0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-export async function remoteContractDraft(db,id,today,copyId=null){
- const p=await get(db,'SELECT p.*,c.name client,c.company,c.document,c.address client_address,c.email client_email,c.phone client_phone,c.whatsapp client_whatsapp,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?',today,id);
+export async function remoteContractDraft(db,id,today,copyId=null,form=null){
+ const p=applyContractData(await get(db,'SELECT p.*,c.name client,c.company,c.document,c.address client_address,c.email client_email,c.phone client_phone,c.whatsapp client_whatsapp,coalesce((SELECT t.monthly_cents FROM rental_term_changes t WHERE t.project_id=p.id AND t.effective_on<=? ORDER BY t.effective_on DESC,t.id DESC LIMIT 1),p.monthly_cents) effective_monthly FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.id=?',today,id),form);
  const company=await get(db,'SELECT * FROM company_settings WHERE id=?',1),missing=Object.entries(companyFields).filter(([k])=>!company[k]).map(([,v])=>'Empresa: '+v);
  const labels={client:'nome',company:'empresa',document:'CPF/CNPJ',client_address:'endereço',client_email:'e-mail',client_phone:'telefone',client_whatsapp:'WhatsApp'};missing.push(...Object.entries(labels).filter(([k])=>!p[k]).map(([,v])=>'Cliente: '+v));
  const v=x=>x?String(x):'[preencher]',ref=x=>x===null?'[preencher]':money(x),rate=(await rows(db,'SELECT daily_rate_pct FROM finance_settings WHERE id=1'))[0].daily_rate_pct;
@@ -24,7 +25,7 @@ Instruções de pagamento informativas: ${v(company.payment_instructions)}.
 [Revisar prazo, serviços, vencimentos, responsabilidades, domínio, hospedagem, suporte, direitos, cancelamento e condições acordadas.]
 [Local, data e assinaturas]`;
  if(copyId)body=(await get(db,'SELECT body FROM contracts WHERE id=? AND project_id=?',copyId,id)).body;
- return {p,body,missing,copying:Boolean(copyId)};
+ return {p,body,missing,copying:Boolean(copyId),prepared:Boolean(form)};
 }
 export async function createRemoteContract(db,projectId,body){body=String(body??'').trim();if(!body)fail();return withTransaction(db,async tx=>{await get(tx,'SELECT id FROM projects WHERE id=?',projectId);const version=(await rows(tx,'SELECT coalesce(max(version),0)+1 version FROM contracts WHERE project_id=?',[projectId]))[0].version,r=await tx.execute({sql:'INSERT INTO contracts(project_id,version,body) VALUES (?,?,?)',args:[projectId,version,body]});await audit(tx,'contrato criado',String(projectId));return Number(r.lastInsertRowid);});}
 export async function remoteContractInfo(db,id,today){const c=await get(db,'SELECT c.id,c.project_id,c.version,c.status,c.created_at,c.generated_on,c.sent_on,c.signed_on,c.signed_sha256,p.name project FROM contracts c JOIN projects p ON p.id=c.project_id WHERE c.id=?',id),validations=await rows(db,'SELECT * FROM contract_validations WHERE contract_id=? ORDER BY id DESC',[id]),history=[];for(const r of await rows(db,'SELECT details,created_at FROM audit WHERE event=? ORDER BY id DESC',['contrato alterado'])){try{const d=JSON.parse(r.details);if(d&&d.id===id)history.push({created_at:r.created_at,...d});}catch{}}return {c,validations,history,today};}

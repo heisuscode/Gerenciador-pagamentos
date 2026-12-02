@@ -106,7 +106,7 @@ export function createApp({db, secret, secure = false, signedStorageAllowed = fa
   app.post('/diagnosticos',(req,res,next)=>{try{createDiagnostic(db,req.body,req.user.id);res.redirect('/diagnosticos');}catch(error){next(error);}});
   app.get('/diagnosticos/:id/editar',(req,res,next)=>{try{renderPage(req,res,'edit_diagnostic.html',getDiagnostic(db,clientId(req)));}catch(error){next(error);}});
   app.post('/diagnosticos/:id/editar',(req,res,next)=>{try{const id=clientId(req);editDiagnostic(db,id,req.body,req.user.id);res.redirect(`/diagnosticos/${id}/editar`);}catch(error){next(error);}});
-  app.get('/projetos',(req,res,next)=>{try{renderPage(req,res,'projects.html',{rows:listProjects(db),clients:db.prepare('SELECT * FROM clients WHERE active=1 ORDER BY name').all(),plans:db.prepare('SELECT * FROM plans WHERE active=1 AND deleted=0 ORDER BY name').all()});}catch(error){next(error);}});
+  app.get('/projetos',(req,res,next)=>{try{renderPage(req,res,'projects.html',{rows:listProjects(db,localToday()),clients:db.prepare('SELECT * FROM clients WHERE active=1 ORDER BY name').all(),plans:db.prepare('SELECT * FROM plans WHERE active=1 AND deleted=0 ORDER BY name').all()});}catch(error){next(error);}});
   app.post('/projetos',(req,res,next)=>{try{const id=createProject(db,req.body);res.redirect(`/projetos/${id}`);}catch(error){next(error);}});
   app.get('/clientes',(req,res,next)=>{try {renderPage(req,res,'clients.html',{rows:listClients(db,req.query)});} catch(error){next(error);}});
   app.post('/clientes',(req,res,next)=>{try {createClient(db,req.body,req.user.id);res.redirect('/clientes');} catch(error){next(error);}});
@@ -134,7 +134,7 @@ export function createApp({db, secret, secure = false, signedStorageAllowed = fa
   app.get('/cobrancas/:id/whatsapp',(req,res,next)=>{try{renderPage(req,res,'charge_whatsapp.html',chargeWhatsappData(db,clientId(req)));}catch(error){next(error);}});
   app.post('/cobrancas/:id/whatsapp',(req,res,next)=>{try{renderPage(req,res,'charge_whatsapp.html',{...chargeWhatsappData(db,clientId(req)),...prepareWhatsapp(req.body)});}catch(error){next(error);}});
   app.get('/projetos/:id/contrato',(req,res,next)=>{try{const copy=/^\d+$/.test(String(req.query.copiar ?? ''))?Number(req.query.copiar):null;renderPage(req,res,'contract.html',contractDraft(db,clientId(req),localToday(),copy));}catch(error){next(error);}});
-  app.post('/projetos/:id/contrato',(req,res,next)=>{try{const id=clientId(req);createContract(db,id,req.body.body);res.redirect(`/projetos/${id}`);}catch(error){next(error);}});
+  app.post('/projetos/:id/contrato',(req,res,next)=>{try{const id=clientId(req);if(req.body.action==='preparar')return renderPage(req,res,'contract.html',contractDraft(db,id,localToday(),null,req.body));createContract(db,id,req.body.body);res.redirect(`/projetos/${id}`);}catch(error){next(error);}});
   app.get('/contratos/:id',(req,res,next)=>{try{renderPage(req,res,'contract_detail.html',contractInfo(db,clientId(req),localToday()));}catch(error){next(error);}});
   app.post('/contratos/:id/situacao',(req,res,next)=>{try{const id=clientId(req);updateContractStatus(db,id,req.body,req.user.id,localToday());res.redirect(`/contratos/${id}`);}catch(error){next(error);}});
   app.post('/contratos/:id/conferencia',(req,res,next)=>{try{const id=clientId(req);validateContract(db,id,req.body,req.user.id,localToday());res.redirect(`/contratos/${id}`);}catch(error){next(error);}});
