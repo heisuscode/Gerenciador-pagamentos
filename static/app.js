@@ -39,17 +39,31 @@ document.querySelectorAll('form').forEach(form => {
 
 document.querySelectorAll('[data-project-payments]').forEach(form=>{
   const total=form.elements.total,entry=form.elements.entry,rest=form.elements.rest_display;
+  const moneyOf=input=>{
+    if (!input) return NaN;
+    if (input.dataset.raw!==undefined && input.dataset.raw!=='') return Number(input.dataset.raw);
+    const text=input.value.replace(/\./g,'').replace(',','.');
+    return text===''?NaN:Number(text);
+  };
+  const writeMoney=(input,value)=>{
+    if (!Number.isFinite(value)) { input.value=''; input.dataset.raw=''; return; }
+    const cents=Math.round(value*100);
+    input.dataset.raw=(cents/100).toFixed(2);
+    input.value=(cents/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  };
   let entryEdited=false;
   const update=()=>{
     if (!total.value) {rest.value='';entry.setCustomValidity('');return;}
-    const amount=Math.round(Number(total.value)*100);
-    if (!entryEdited) entry.value=(Math.ceil(amount/2)/100).toFixed(2);
-    const first=entry.value?Math.round(Number(entry.value)*100):Math.ceil(amount/2);
+    const amount=Math.round(moneyOf(total)*100);
+    if (!Number.isFinite(amount)) { rest.value=''; return; }
+    if (!entryEdited) writeMoney(entry,Math.ceil(amount/2)/100);
+    const first=entry.value?Math.round(moneyOf(entry)*100):Math.ceil(amount/2);
     entry.setCustomValidity(first>amount?'A entrada não pode superar o valor total.':'');
-    rest.value=first<=amount?((amount-first)/100).toFixed(2):'';
+    writeMoney(rest,first<=amount?(amount-first)/100:NaN);
   };
   total.addEventListener('input',update);
   entry.addEventListener('input',()=>{entryEdited=entry.value!=='';update();});
+  entry.addEventListener('blur',update);
   update();
 });
 

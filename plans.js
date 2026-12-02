@@ -2,8 +2,10 @@
 const invalid = message => {const e=new Error(message);e.status=400;throw e;};
 export function cents(input) {
  try {
-  const s=String(input ?? '').replace(',', '.');
-  if (!s.trim() || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s.trim())) throw Error();
+  let s=String(input ?? '').trim().replace(/^R\$\s*/i,'').replace(/\s+/g,'');
+  // Aceita o formato brasileiro (1.234,56) além do decimal simples (1234.56).
+  if (s.includes(',')) s=s.replace(/\./g,'').replace(',','.');
+  if (!s || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) throw Error();
   const value=new Decimal(s).toDecimalPlaces(2,Decimal.ROUND_HALF_UP);
   if (!value.isFinite() || value.isNegative() && !value.isZero() || value.gt(100000000)) throw Error();
   return value.times(100).toNumber();
