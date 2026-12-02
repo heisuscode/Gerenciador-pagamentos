@@ -21,7 +21,7 @@ document.querySelectorAll('form').forEach(form => {
     const select = form.elements[kind + '_paid'];
     if (!select) continue;
     const fields = [form.elements[kind + '_paid_on'], form.elements[kind + '_method']].filter(Boolean);
-    const update = () => fields.forEach(field => { field.closest('label').hidden = select.value !== 'sim'; });
+    const update = () => fields.forEach(field => { field.closest('label').hidden = select.type === 'checkbox' ? !select.checked : select.value !== 'sim'; });
     select.addEventListener('change', update);
     update();
   }
@@ -30,6 +30,27 @@ document.querySelectorAll('form').forEach(form => {
     const update=()=>{ const sale=model.value==='venda'; monthly.disabled=sale; monthly.closest('label').hidden=sale; };
     model.addEventListener('change',update); update();
   }
+  const settle=form.elements.quitar, principal=form.elements.principal;
+  if (settle && principal) {
+    const update=()=>{principal.required=!settle.checked;principal.closest('label').hidden=settle.checked;};
+    settle.addEventListener('change',update);update();
+  }
+});
+
+document.querySelectorAll('[data-project-payments]').forEach(form=>{
+  const total=form.elements.total,entry=form.elements.entry,rest=form.elements.rest_display;
+  let entryEdited=false;
+  const update=()=>{
+    if (!total.value) {rest.value='';entry.setCustomValidity('');return;}
+    const amount=Math.round(Number(total.value)*100);
+    if (!entryEdited) entry.value=(Math.ceil(amount/2)/100).toFixed(2);
+    const first=entry.value?Math.round(Number(entry.value)*100):Math.ceil(amount/2);
+    entry.setCustomValidity(first>amount?'A entrada não pode superar o valor total.':'');
+    rest.value=first<=amount?((amount-first)/100).toFixed(2):'';
+  };
+  total.addEventListener('input',update);
+  entry.addEventListener('input',()=>{entryEdited=entry.value!=='';update();});
+  update();
 });
 
 // Abas: qualquer [data-tabs] vira barra de abas a partir dos filhos [data-tab="Rótulo"].

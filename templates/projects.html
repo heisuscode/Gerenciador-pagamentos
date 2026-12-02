@@ -7,7 +7,31 @@
 <section data-tab="Novo projeto" id="novo">
   <section class="panel"><h2>Novo projeto</h2>
     {% if not clients %}<div class="alert warn"><div><p>Cadastre um cliente ativo antes de criar um projeto. <a href="{{ url_for('clients') }}#novo">Cadastrar cliente</a></p></div></div>{% endif %}
-    <form method="post" class="grid"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Cliente<select name="client_id" required><option value="">Selecione</option>{% for c in clients %}<option value="{{ c.id }}">{{ c.name }}{% if c.company %} · {{ c.company }}{% endif %}</option>{% endfor %}</select></label><label>Nome do projeto<input name="name" required></label><label>Plano de referência (opcional)<select name="plan_id"><option value="">Sem plano</option>{% for plan in plans %}<option value="{{ plan.id }}">{{ plan.name }} · {{ plan.initial_cents|brl }} inicial · {{ plan.monthly_cents|brl }}/mês</option>{% endfor %}</select></label><label>Modelo<select name="model"><option value="aluguel">Aluguel (mensalidade)</option><option value="venda">Venda única</option></select></label><label>Investimento inicial (R$)<input name="total" type="number" min="0" step="0.01" required></label><label>Entrada (vazio = 50%)<input name="entry" type="number" min="0" step="0.01"></label><label>Mensalidade (R$)<input name="monthly" type="number" min="0" step="0.01" value="0"></label><label>Vencimento da entrada<input name="entry_due" type="date" required></label><label>Previsão de entrega<input name="expected" type="date"></label><label>Site<input name="site" type="url"></label><label>Repositório<input name="repo" type="url"></label><details class="form-details"><summary>Registrar pagamentos já recebidos (opcional)</summary><div class="grid"><p class="pay-title">Pagamentos já recebidos</p><label>Entrada paga?<select name="entry_paid"><option value="nao">Ainda não</option><option value="sim">Sim, já recebida</option></select></label><label>Data da entrada<input type="date" name="entry_paid_on" value="{{ today }}"></label><label>Forma da entrada<select name="entry_method">{% for m in ['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'] %}<option>{{ m }}</option>{% endfor %}</select></label><label>Restante pago?<select name="rest_paid"><option value="nao">Ainda não</option><option value="sim">Sim, já recebido</option></select></label><label>Data do restante<input type="date" name="rest_paid_on" value="{{ today }}"></label><label>Forma do restante<select name="rest_method">{% for m in ['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'] %}<option>{{ m }}</option>{% endfor %}</select></label></div></details><button>Criar projeto</button></form>
+    <form method="post" class="grid" data-project-payments>
+      <input type="hidden" name="csrf" value="{{ csrf() }}">
+      <label>Cliente<select name="client_id" required><option value="">Selecione</option>{% for c in clients %}<option value="{{ c.id }}">{{ c.name }}{% if c.company %} · {{ c.company }}{% endif %}</option>{% endfor %}</select></label>
+      <label>Nome do projeto<input name="name" required></label>
+      <label>Plano de referência (opcional)<select name="plan_id"><option value="">Sem plano</option>{% for plan in plans %}<option value="{{ plan.id }}">{{ plan.name }} · {{ plan.initial_cents|brl }} inicial · {{ plan.monthly_cents|brl }}/mês</option>{% endfor %}</select></label>
+      <label>Modelo<select name="model"><option value="aluguel">Aluguel (mensalidade)</option><option value="venda">Venda única</option></select></label>
+      <label>Valor total do projeto (R$)<input name="total" type="number" min="0" step="0.01" required></label>
+      <label>Mensalidade (R$)<input name="monthly" type="number" min="0" step="0.01" value="0"></label>
+      <label>Previsão de entrega<input name="expected" type="date"></label><label>Site<input name="site" type="url"></label><label>Repositório<input name="repo" type="url"></label>
+      <fieldset class="payment-part"><legend>1ª parcela · entrada</legend><div class="grid">
+        <label>Valor da entrada (R$)<input name="entry" type="number" min="0" step="0.01" placeholder="50% do total"></label>
+        <label>Vencimento<input name="entry_due" type="date" required></label>
+        <label class="check"><input type="checkbox" name="entry_paid" value="sim"> Já recebi a entrada</label>
+        <label>Data do recebimento<input type="date" name="entry_paid_on" value="{{ today }}"></label>
+        <label>Forma de pagamento<select name="entry_method">{% for m in ['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'] %}<option>{{ m }}</option>{% endfor %}</select></label>
+      </div></fieldset>
+      <fieldset class="payment-part"><legend>2ª parcela · restante</legend><div class="grid">
+        <label>Valor restante (R$)<input name="rest_display" type="number" readonly placeholder="Calculado pelo total e entrada"></label>
+        <label>Vencimento<input name="rest_due" type="date" required></label>
+        <label class="check"><input type="checkbox" name="rest_paid" value="sim"> Já recebi a segunda parcela</label>
+        <label>Data do recebimento<input type="date" name="rest_paid_on" value="{{ today }}"></label>
+        <label>Forma de pagamento<select name="rest_method">{% for m in ['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'] %}<option>{{ m }}</option>{% endfor %}</select></label>
+      </div></fieldset>
+      <button>Criar projeto</button>
+    </form>
   </section>
 </section>
 </div>

@@ -260,6 +260,8 @@ kbd{font:600 11px var(--display);color:var(--soft);border:1px solid var(--line-2
 .form-details summary{cursor:pointer;font-weight:600}
 .form-details[open] summary{margin-bottom:14px}
 .form-details .grid{margin-top:12px}
+.payment-part{grid-column:1/-1;min-width:0;border:1px solid var(--line-2);border-radius:10px;padding:16px}
+.payment-part legend{padding:0 8px;font-weight:700;color:var(--text)}
 .dashboard-extra>summary{font-weight:700;cursor:pointer}
 .dashboard-extra[open]>summary{margin-bottom:18px}
 a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--accent-2);outline-offset:3px}

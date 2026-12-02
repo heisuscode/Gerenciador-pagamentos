@@ -16,7 +16,11 @@ export function createProject(db,form){
  if(down>total)bad();
  const due=dateValue(String(form.entry_due ?? ''));if(!due)bad('Data inválida');
  const monthly=cents(form.monthly || '0');if(model==='venda' && monthly)bad('Venda não pode ter mensalidade');
- const expected=dateValue(String(form.expected ?? '').trim()),site=checkedUrl(String(form.site ?? '')),repo=checkedUrl(String(form.repo ?? ''));
+ const expected=dateValue(String(form.expected ?? '').trim()),restDue=dateValue(String(form.rest_due ?? '').trim()),site=checkedUrl(String(form.site ?? '')),repo=checkedUrl(String(form.repo ?? ''));
+ const now=new Date(),today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+ const entryPaid=form.entry_paid==='sim',restPaid=form.rest_paid==='sim',methods=['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'];
+ const payInfo=(paid,rawDate,fallback,rawMethod)=>{if(!paid)return null;const date=dateValue(String(rawDate??'').trim())||fallback,method=String(rawMethod??'').trim();if(!date||date>today||!methods.includes(method))bad('Dados do recebimento inválidos');return {date,method};};
+ const firstPay=payInfo(entryPaid,form.entry_paid_on,due,form.entry_method),secondPay=payInfo(restPaid,form.rest_paid_on,expected||due,form.rest_method);
  const planId=String(form.plan_id ?? '').trim();
  db.exec('BEGIN IMMEDIATE');
  try {
@@ -26,7 +30,12 @@ export function createProject(db,form){
   const id=Number(p.lastInsertRowid);
   if(plan){const services=String(form.contracted_services ?? '').trim() || plan.services;db.prepare('UPDATE projects SET plan_id=?,plan_name=?,plan_initial_cents=?,plan_monthly_cents=?,plan_deadline=?,contracted_services=? WHERE id=?').run(plan.id,plan.name,plan.initial_cents,plan.monthly_cents,plan.deadline,services,id);}
   const stage=db.prepare('INSERT INTO stages(project_id,name) VALUES (?,?)');for(const name of ['Briefing','Design','Desenvolvimento','Testes','Entrega'])stage.run(id,name);
-  db.prepare('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)').run(id,'entrada',down,due);
+  const addCharge=db.prepare('INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)');
+  const addPayment=db.prepare("INSERT INTO payments(charge_id,principal_cents,interest_cents,paid_on,method,note,interest_applied) VALUES (?,?,0,?,?,?,0)");
+  const first=Number(addCharge.run(id,'entrada',down,due).lastInsertRowid);
+  if(firstPay && down>0)addPayment.run(first,down,firstPay.date,firstPay.method,'Recebido no cadastro do projeto');
+  const remaining=total-down;
+  if((restDue||secondPay) && remaining>0){const second=Number(addCharge.run(id,'restante',remaining,restDue||secondPay.date).lastInsertRowid);if(secondPay)addPayment.run(second,remaining,secondPay.date,secondPay.method,'Recebido no cadastro do projeto');}
   db.prepare('INSERT INTO audit(event,details) VALUES (?,?)').run('projeto criado',String(id));db.exec('COMMIT');return id;
  }catch(e){db.exec('ROLLBACK');throw e;}
 }
@@ -66,5 +75,5 @@ export function getProjectPlan(db,id){const item=projectItem(db,id),history=[];f
 export function changeProjectPlan(db,id,form,userId){const reason=String(form.reason ?? '').trim(),action=String(form.action ?? '');if(!reason||!['vincular','servicos','valores'].includes(action))bad('Ação e motivo obrigatórios');db.exec('BEGIN IMMEDIATE');try{const old=projectItem(db,id);let changes;
  if(action==='vincular'){const plan=db.prepare('SELECT * FROM plans WHERE id=? AND active=1 AND deleted=0').get(String(form.plan_id ?? ''));if(!plan)bad('Plano indisponível');changes={plan_id:plan.id,plan_name:plan.name,plan_initial_cents:plan.initial_cents,plan_monthly_cents:plan.monthly_cents,plan_deadline:plan.deadline,contracted_services:plan.services};}
  else if(action==='servicos'){if(old.plan_id===null)bad('Vincule um plano antes de editar serviços');changes={contracted_services:String(form.contracted_services ?? '').trim()};}
- else {const total=cents(form.total),entry=cents(form.entry),monthly=cents(form.monthly);if(entry>total)bad('Entrada superior ao investimento');const paid=db.prepare('SELECT 1 FROM payments p JOIN charges c ON c.id=p.charge_id WHERE c.project_id=? LIMIT 1').get(id),charge=db.prepare("SELECT id FROM charges WHERE project_id=? AND kind='entrada' AND cancelled=0").all(id);if(old.delivered||old.status==='cancelado'||paid||charge.length!==1){const e=new Error('Valores só podem ser alterados antes de pagamentos, entrega ou cancelamento');e.status=409;throw e;}changes={total_cents:total,entry_cents:entry,monthly_cents:monthly};db.prepare('UPDATE charges SET amount_cents=? WHERE id=?').run(entry,charge[0].id);}
+ else {const total=cents(form.total),entry=cents(form.entry),monthly=cents(form.monthly);if(entry>total)bad('Entrada superior ao investimento');const paid=db.prepare('SELECT 1 FROM payments p JOIN charges c ON c.id=p.charge_id WHERE c.project_id=? LIMIT 1').get(id),charge=db.prepare("SELECT id FROM charges WHERE project_id=? AND kind='entrada' AND cancelled=0").all(id);if(old.delivered||old.status==='cancelado'||paid||charge.length!==1){const e=new Error('Valores só podem ser alterados antes de pagamentos, entrega ou cancelamento');e.status=409;throw e;}changes={total_cents:total,entry_cents:entry,monthly_cents:monthly};db.prepare('UPDATE charges SET amount_cents=? WHERE id=?').run(entry,charge[0].id);const rest=db.prepare("SELECT id FROM charges WHERE project_id=? AND kind='restante' AND cancelled=0").all(id);if(rest.length>1){const e=new Error('Revise as cobranças restantes antes de alterar valores');e.status=409;throw e;}if(rest.length)db.prepare('UPDATE charges SET amount_cents=? WHERE id=?').run(total-entry,rest[0].id);}
  const keys=Object.keys(changes);db.prepare(`UPDATE projects SET ${keys.map(k=>`${k}=?`).join(',')} WHERE id=?`).run(...keys.map(k=>changes[k]),id);db.prepare('INSERT INTO audit(event,details) VALUES (?,?)').run('plano do projeto alterado',JSON.stringify({id,usuario_id:userId,motivo:reason,anterior:Object.fromEntries(keys.map(k=>[k,old[k]])),novo:changes}));db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}

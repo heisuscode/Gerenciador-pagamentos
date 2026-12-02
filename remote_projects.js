@@ -15,7 +15,7 @@ export async function createRemoteProject(db,form){
  const total=cents(form.total),down=String(form.entry??'').trim()?cents(form.entry):Math.ceil(total/2),monthly=cents(form.monthly||'0');
  if(down>total||(model==='venda'&&monthly))bad();
  const due=dateValue(String(form.entry_due??''));if(!due)bad('Data inválida');
- const expected=dateValue(String(form.expected??'').trim()),site=checkedUrl(String(form.site??'')),repo=checkedUrl(String(form.repo??'')),planId=String(form.plan_id??'').trim();
+ const expected=dateValue(String(form.expected??'').trim()),restDue=dateValue(String(form.rest_due??'').trim()),site=checkedUrl(String(form.site??'')),repo=checkedUrl(String(form.repo??'')),planId=String(form.plan_id??'').trim();
   const entryPaid=String(form.entry_paid??'')==='sim',restPaid=String(form.rest_paid??'')==='sim',today=localTodayDate(),methods=['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'];
   const payDate=(raw,fallback)=>{const v=dateValue(String(raw??'').trim())||fallback;if(!v||v>today)bad('Data de pagamento inválida');return v;},payMethod=raw=>{const m=String(raw??'').trim();if(!methods.includes(m))bad('Forma de pagamento inválida');return m;};
   const entryWhen={date:entryPaid?payDate(form.entry_paid_on,due):null,method:entryPaid?payMethod(form.entry_method):null},restWhen={date:restPaid?payDate(form.rest_paid_on,expected||due):null,method:restPaid?payMethod(form.rest_method):null};
@@ -29,7 +29,7 @@ export async function createRemoteProject(db,form){
   const entryCharge=Number((await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'entrada',down,due]})).lastInsertRowid);
   if(entryPaid&&down>0)await recordReceipt(tx,entryCharge,down,entryWhen.date,entryWhen.method);
   const restAmount=total-down;
-  if(restPaid&&restAmount>0){const restCharge=Number((await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'restante',restAmount,restWhen.date]})).lastInsertRowid);await recordReceipt(tx,restCharge,restAmount,restWhen.date,restWhen.method);}
+  if((restDue||restPaid)&&restAmount>0){const restCharge=Number((await tx.execute({sql:'INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (?,?,?,?)',args:[id,'restante',restAmount,restDue||restWhen.date]})).lastInsertRowid);if(restPaid)await recordReceipt(tx,restCharge,restAmount,restWhen.date,restWhen.method);}
   await tx.execute({sql:'INSERT INTO audit(event,details) VALUES (?,?)',args:['projeto criado',String(id)]});return id;
  });
 }
