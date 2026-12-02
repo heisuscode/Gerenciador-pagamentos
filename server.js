@@ -21,6 +21,7 @@ import {createUser,setUserStatus,changePassword} from './users.js';
 import {cancellationContext,requestCancellation,updateCancellation,closeCancellation} from './cancellations.js';
 import {importProject,conditionsContext,changeConditions} from './project_import.js';
 import {dashboardData,dashboardView} from './dashboard.js';
+import {localSearch} from './search.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const template = new nunjucks.Environment(new nunjucks.FileSystemLoader([join(root,'templates')]), {autoescape:true});
@@ -98,18 +99,19 @@ export function createApp({db, secret, secure = false, signedStorageAllowed = fa
   app.get('/configuracoes/alertas',admin,(req,res,next)=>{try{renderPage(req,res,'alert_settings.html',{days:db.prepare('SELECT advance_days FROM alert_settings WHERE id=1').get().advance_days});}catch(error){next(error);}});
   app.post('/configuracoes/alertas',admin,(req,res,next)=>{try{updateAlerts(db,req.body,req.user.id);res.redirect('/configuracoes/alertas');}catch(error){next(error);}});
   app.get('/planos',admin,(req,res,next)=>{try{renderPage(req,res,'plans.html',{plans:listPlans(db)});}catch(error){next(error);}});
-  app.post('/planos',admin,(req,res,next)=>{try{createPlan(db,req.body,req.user.id);res.redirect('/planos');}catch(error){next(error);}});
+  app.post('/planos',admin,(req,res,next)=>{try{createPlan(db,req.body,req.user.id);req.session.flash=['Plano cadastrado.'];res.redirect('/planos#lista');}catch(error){next(error);}});
   app.get('/planos/:id/editar',admin,(req,res,next)=>{try{renderPage(req,res,'edit_plan.html',getPlan(db,clientId(req)));}catch(error){next(error);}});
   app.post('/planos/:id/editar',admin,(req,res,next)=>{try{const id=clientId(req);editPlan(db,id,req.body,req.user.id);res.redirect(`/planos/${id}/editar`);}catch(error){next(error);}});
   app.post('/planos/:id/excluir',admin,(req,res,next)=>{try{deletePlan(db,clientId(req),req.body,req.user.id);res.redirect('/planos');}catch(error){next(error);}});
   app.get('/diagnosticos',(req,res,next)=>{try{renderPage(req,res,'diagnostics.html',{rows:listDiagnostics(db,req.query),clients:db.prepare('SELECT * FROM clients WHERE active=1 ORDER BY name').all()});}catch(error){next(error);}});
-  app.post('/diagnosticos',(req,res,next)=>{try{createDiagnostic(db,req.body,req.user.id);res.redirect('/diagnosticos');}catch(error){next(error);}});
+  app.post('/diagnosticos',(req,res,next)=>{try{createDiagnostic(db,req.body,req.user.id);req.session.flash=['Diagnóstico cadastrado.'];res.redirect('/diagnosticos#registros');}catch(error){next(error);}});
   app.get('/diagnosticos/:id/editar',(req,res,next)=>{try{renderPage(req,res,'edit_diagnostic.html',getDiagnostic(db,clientId(req)));}catch(error){next(error);}});
   app.post('/diagnosticos/:id/editar',(req,res,next)=>{try{const id=clientId(req);editDiagnostic(db,id,req.body,req.user.id);res.redirect(`/diagnosticos/${id}/editar`);}catch(error){next(error);}});
+  app.get('/buscar',(req,res,next)=>{try{renderPage(req,res,'search.html',localSearch(db,req.query.q));}catch(error){next(error);}});
   app.get('/projetos',(req,res,next)=>{try{renderPage(req,res,'projects.html',{rows:listProjects(db,localToday()),clients:db.prepare('SELECT * FROM clients WHERE active=1 ORDER BY name').all(),plans:db.prepare('SELECT * FROM plans WHERE active=1 AND deleted=0 ORDER BY name').all()});}catch(error){next(error);}});
   app.post('/projetos',(req,res,next)=>{try{const id=createProject(db,req.body);res.redirect(`/projetos/${id}`);}catch(error){next(error);}});
   app.get('/clientes',(req,res,next)=>{try {renderPage(req,res,'clients.html',{rows:listClients(db,req.query)});} catch(error){next(error);}});
-  app.post('/clientes',(req,res,next)=>{try {createClient(db,req.body,req.user.id);res.redirect('/clientes');} catch(error){next(error);}});
+  app.post('/clientes',(req,res,next)=>{try {createClient(db,req.body,req.user.id);req.session.flash=['Cliente cadastrado.'];res.redirect('/clientes#lista');} catch(error){next(error);}});
   function clientId(req) { if (!/^\d+$/.test(req.params.id)) {const e=new Error('Não encontrado');e.status=404;throw e;} return Number(req.params.id); }
   app.get('/clientes/:id/editar',(req,res,next)=>{try {const id=clientId(req);renderPage(req,res,'edit_client.html',getClientDetails(db,id));}catch(error){next(error);}});
   app.post('/clientes/:id/editar',(req,res,next)=>{try {editClient(db,clientId(req),req.body,req.user.id);res.redirect('/clientes');}catch(error){next(error);}});
@@ -168,7 +170,7 @@ export function createApp({db, secret, secure = false, signedStorageAllowed = fa
   app.get('/',(req,res,next)=>{try{renderPage(req,res,'dashboard.html',dashboardView(db,req.query,localToday()));}catch(error){next(error);}});
   app.get('/painel/:group',(req,res,next)=>{try{const data=dashboardData(db,localToday()),group=data.groups[req.params.group];if(!group){const e=new Error('Não encontrado');e.status=404;throw e;}renderPage(req,res,'dashboard_list.html',{title:group[0],items:group[1]});}catch(error){next(error);}});
   app.use((req,res) => res.status(501).type('text').send('Funcionalidade ainda não migrada. Use a aplicação original.'));
-  app.use((error,req,res,next) => { if (res.headersSent) return next(error); res.status(error.status || 500).send('Erro ao processar a solicitação.'); });
+  app.use((error,req,res,next) => { if (res.headersSent) return next(error); const status=error.status || 500; const message=[400,409].includes(status) && typeof error.message==='string' && error.message.length<250 ? error.message : 'Não foi possível concluir. Volte e tente novamente.'; res.status(status).type('html').send(template.render('error.html',{message})); });
   return app;
 }
 

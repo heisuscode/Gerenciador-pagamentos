@@ -1,3 +1,20 @@
+document.querySelectorAll('[data-back]').forEach(link=>link.addEventListener('click',event=>{
+  if (history.length > 1) { event.preventDefault(); history.back(); }
+}));
+
+// Menu compacto para telas pequenas; sem JavaScript os links continuam visíveis.
+const navToggle=document.querySelector('.nav-toggle');
+const mainNavigation=document.getElementById('main-navigation');
+if (navToggle && mainNavigation) {
+  document.documentElement.classList.add('js-menu-ready');
+  navToggle.setAttribute('aria-expanded','false');
+  navToggle.addEventListener('click',()=>{
+    const open=navToggle.getAttribute('aria-expanded')!=='true';
+    navToggle.setAttribute('aria-expanded',String(open));
+    mainNavigation.classList.toggle('menu-open',open);
+  });
+}
+
 // Mostra dados de pagamento apenas quando o recebimento já ocorreu.
 document.querySelectorAll('form').forEach(form => {
   for (const kind of ['entry','rest']) {
@@ -9,7 +26,7 @@ document.querySelectorAll('form').forEach(form => {
     update();
   }
   const model=form.elements.model, monthly=form.elements.monthly;
-  if (model && monthly) {
+  if (model && monthly && form.elements.entry_paid) {
     const update=()=>{ const sale=model.value==='venda'; monthly.disabled=sale; monthly.closest('label').hidden=sale; };
     model.addEventListener('change',update); update();
   }
@@ -24,14 +41,15 @@ document.querySelectorAll('[data-tabs]').forEach((box, i) => {
   bar.className = 'tabbar';
   bar.setAttribute('role', 'tablist');
   const key = 'tab:' + location.pathname + ':' + i;
-  const show = (n, focus) => {
+  const show = (n, focus, updateAddress = false) => {
     panes.forEach((p, j) => {
       p.hidden = j !== n;
       bar.children[j].setAttribute('aria-selected', j === n);
       bar.children[j].tabIndex = j === n ? 0 : -1;
     });
     if (focus) bar.children[n].focus();
-    sessionStorage.setItem(key, n);
+    try { sessionStorage.setItem(key, n); } catch { /* A navegação funciona mesmo sem armazenamento. */ }
+    if (updateAddress) history.replaceState(history.state, '', '#' + panes[n].id);
   };
   panes.forEach((p, j) => {
     p.id ||= 'aba-' + i + '-' + j;
@@ -50,10 +68,10 @@ document.querySelectorAll('[data-tabs]').forEach((box, i) => {
       c.textContent = p.dataset.count;
       b.append(c);
     }
-    b.addEventListener('click', () => show(j));
+    b.addEventListener('click', () => show(j, false, true));
     b.addEventListener('keydown', e => {
       const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (step) show((j + step + panes.length) % panes.length, true);
+      if (step) { e.preventDefault(); show((j + step + panes.length) % panes.length, true, true); }
     });
     bar.append(b);
   });
@@ -61,8 +79,9 @@ document.querySelectorAll('[data-tabs]').forEach((box, i) => {
   const pick = () => {
     const h = panes.findIndex(p => '#' + p.id === location.hash);
     if (h >= 0) return h;
-    const saved = +sessionStorage.getItem(key) || 0;
-    return saved < panes.length ? saved : 0;
+    let saved = 0;
+    try { saved = Number(sessionStorage.getItem(key)) || 0; } catch { /* Usa a primeira aba. */ }
+    return Number.isInteger(saved) && saved >= 0 && saved < panes.length ? saved : 0;
   };
   show(pick());
   addEventListener('hashchange', () => show(pick()));

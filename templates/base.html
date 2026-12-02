@@ -18,7 +18,8 @@
 <div class="layout">
 <aside>
   <a class="brand" href="/">◈ HeisusCode <small>GESTÃO</small></a>
-  <nav aria-label="Principal">
+  <button class="nav-toggle" type="button" aria-controls="main-navigation" aria-expanded="true">Menu <span aria-hidden="true">☰</span></button>
+  <nav id="main-navigation" aria-label="Principal">
     {{ nav('/', 'Painel', 'painel', ['/painel'], nav_counts.atrasadas, true) }}
     <span class="nav-label">Relacionamento</span>
     {{ nav('/clientes', 'Clientes', 'clientes', ['/clientes']) }}

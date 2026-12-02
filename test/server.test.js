@@ -4,6 +4,37 @@ import request from 'supertest';
 import { openDatabase } from '../database.js';
 import { createApp } from '../server.js';
 const hash = 'scrypt:32768:8:1$iURpz2YebQaFOWnG$5aedf5bf2d203095e31a1311f71ac1067ff96b8315b16611a59a48ef7ccfc5c2a06babfbb074a00de143e207d5d4076083349909b6a540707e6a8885ac083ee4';
+test('busca encontra cliente, projeto e cobrança sem aceitar curingas como texto genérico',async()=>{
+ const db=openDatabase(':memory:');try{
+  db.prepare('INSERT INTO users(email,password_hash) VALUES (?,?)').run('teste@example.test',hash);
+  db.prepare("INSERT INTO clients(name) VALUES ('Pessoa Exemplo')").run();
+  db.prepare("INSERT INTO projects(client_id,name,model,status,total_cents,entry_cents) VALUES (1,'Site Exemplo','venda','aguardando entrada',10000,5000)").run();
+  db.prepare("INSERT INTO charges(project_id,kind,amount_cents,due) VALUES (1,'entrada',5000,'2026-01-01')").run();
+  const agent=request.agent(createApp({db,secret:'a'.repeat(40)}));let page=await agent.get('/login');const csrf=page.text.match(/name="csrf" value="([^"]+)"/)[1];
+  await agent.post('/login').type('form').send({csrf,email:'teste@example.test',password:'test-password-example'});
+  page=await agent.get('/buscar?q=Exemplo');assert.equal(page.status,200);assert.match(page.text,/Pessoa Exemplo/);assert.match(page.text,/Site Exemplo/);assert.match(page.text,/\/cobrancas\/1/);
+  page=await agent.get('/buscar?q=%25');assert.equal(page.status,200);assert.doesNotMatch(page.text,/Pessoa Exemplo/);
+ }finally{db.close();}
+});
+test('cadastro inválido explica o erro e oferece retorno',async()=>{
+ const db=openDatabase(':memory:');try{
+  db.prepare('INSERT INTO users(email,password_hash) VALUES (?,?)').run('teste@example.test',hash);
+  const agent=request.agent(createApp({db,secret:'a'.repeat(40)}));let page=await agent.get('/login');let csrf=page.text.match(/name="csrf" value="([^"]+)"/)[1];
+  await agent.post('/login').type('form').send({csrf,email:'teste@example.test',password:'test-password-example'});
+  page=await agent.get('/clientes');csrf=page.text.match(/name="csrf" value="([^"]+)"/)[1];
+  const response=await agent.post('/clientes').type('form').send({csrf,name:'Teste',whatsapp:'123'});
+  assert.equal(response.status,400);assert.match(response.text,/WhatsApp inválido/);assert.match(response.text,/Voltar e corrigir/);
+ }finally{db.close();}
+});
+test('cadastro concluído abre a lista e confirma que o cliente foi salvo',async()=>{
+ const db=openDatabase(':memory:');try{
+  db.prepare('INSERT INTO users(email,password_hash) VALUES (?,?)').run('teste@example.test',hash);
+  const agent=request.agent(createApp({db,secret:'a'.repeat(40)}));let page=await agent.get('/login');let csrf=page.text.match(/name="csrf" value="([^"]+)"/)[1];
+  await agent.post('/login').type('form').send({csrf,email:'teste@example.test',password:'test-password-example'});page=await agent.get('/clientes');csrf=page.text.match(/name="csrf" value="([^"]+)"/)[1];
+  const response=await agent.post('/clientes').type('form').send({csrf,name:'Cliente exemplo'});
+  assert.equal(response.headers.location,'/clientes#lista');page=await agent.get('/clientes');assert.match(page.text,/Cliente cadastrado/);assert.match(page.text,/Cliente exemplo/);
+ }finally{db.close();}
+});
 test('dados documentais informados no contrato entram na minuta sem alterar o cliente', async () => {
  const db=openDatabase(':memory:'); try {
   db.prepare('INSERT INTO users(email,password_hash) VALUES (?,?)').run('teste@example.test',hash);

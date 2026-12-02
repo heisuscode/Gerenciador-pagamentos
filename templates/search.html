@@ -1,0 +1,8 @@
+{% extends 'base.html' %}{% block content %}
+<div class="heading"><div><h1>Busca</h1><p class="sub">{% if q %}Resultados para “{{ q }}”{% else %}Busque pelo nome de um cliente, projeto ou tipo de cobrança.{% endif %}</p></div></div>
+{% if q %}<div class="cols">
+<section class="panel"><h2>Clientes</h2><ul class="list">{% for item in clients %}<li><a href="{{ url_for('edit_client', client_id=item.id) }}">{{ item.name }}</a><span class="meta">{{ item.company or '' }}</span></li>{% else %}<li class="empty">Nenhum cliente encontrado.</li>{% endfor %}</ul></section>
+<section class="panel"><h2>Projetos</h2><ul class="list">{% for item in projects %}<li><a href="{{ url_for('project', project_id=item.id) }}">{{ item.name }}</a><span class="meta">{{ item.client }} · {{ item.status }}</span></li>{% else %}<li class="empty">Nenhum projeto encontrado.</li>{% endfor %}</ul></section>
+<section class="panel"><h2>Cobranças</h2><ul class="list">{% for item in charges %}<li><a href="{{ url_for('charge', charge_id=item.id) }}">{{ item.kind }} · {{ item.project }}</a><span class="meta">{{ item.client }} · {{ item.due }} · {{ item.amount_cents|brl }}</span></li>{% else %}<li class="empty">Nenhuma cobrança encontrada.</li>{% endfor %}</ul></section>
+</div><p class="sub">Exibindo até 20 resultados por categoria.</p>{% endif %}
+{% endblock %}

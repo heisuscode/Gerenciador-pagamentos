@@ -39,6 +39,7 @@
     <a class="panel kpi{% if overdue_total %} hot{% endif %}" href="{{ url_for('dashboard_list', group='atrasadas') }}"><span class="kpi-label">Atrasado</span><strong class="num {{ 'neg' if overdue_total else '' }}">{{ overdue_total|brl }}</strong><span class="kpi-foot"><span>{{ groups['atrasadas'][1]|length }} cobrança(s) vencida(s)</span></span></a>
   </div>
 
+  <details class="panel dashboard-extra"><summary>Ver análises e gráficos</summary>
   <section class="panel">
     <div class="panel-head"><h2>Faturamento, custos e lucro · últimos 12 meses</h2>
       <ul class="legend"><li><i class="sw revenue"></i>Receita</li><li><i class="sw costs"></i>Custos</li><li><i class="sw profit"></i>Lucro</li></ul></div>
@@ -78,6 +79,7 @@
       <details class="help"><summary>Como o lucro é calculado</summary><p>Lucro = recebido de fato (principal + juros, sem estornos) − custos de criação − manutenção acumulada. Custos por período contam criação pela data e manutenção por mês ativo (anual ÷ 12). Previsto e pendente não entram no lucro. A variação compara com o período anterior de mesmo tamanho. O MRR usa a situação atual dos projetos.</p></details>
     </section>
   </div>
+  </details>
 </section>
 
 <section data-tab="Alertas" id="alertas" data-count="{{ ns.total }}" data-hot="{{ 1 if ns.urgent else '' }}">
