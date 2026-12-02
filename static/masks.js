@@ -46,8 +46,10 @@ function formatMoneyDigits(digits) {
 function moneyToDigits(value) {
   const text = String(value ?? '').trim();
   if (!text) return '';
-  const normalized = text.replace(/^R\$\s*/i, '').replace(/\s+/g, '');
-  const number = Number(normalized.replace(/\./g, '').replace(',', '.'));
+  let normalized = text.replace(/^R\$\s*/i, '').replace(/\s+/g, '');
+  // Com vírgula é o formato brasileiro (1.234,56); sem vírgula, o ponto é decimal (1234.56).
+  if (normalized.includes(',')) normalized = normalized.replace(/\./g, '').replace(',', '.');
+  const number = Number(normalized);
   if (!Number.isFinite(number) || number < 0) return '';
   return String(Math.round(number * 100));
 }
@@ -253,7 +255,7 @@ function setupDocument(input) {
 
 function normalizeForSubmit(form) {
   form.querySelectorAll('[data-mask-ready="1"]').forEach(input => {
-    if (input.dataset.cents !== undefined && input.dataset.raw !== undefined) {
+    if (input.dataset.raw !== undefined) {
       input.value = input.dataset.raw;
     } else if (input.inputMode === 'decimal') {
       input.value = input.value.replace(',', '.');

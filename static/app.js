@@ -46,8 +46,9 @@ document.querySelectorAll('[data-project-payments]').forEach(form=>{
     return text===''?NaN:Number(text);
   };
   const writeMoney=(input,value)=>{
-    if (!Number.isFinite(value)) { input.value=''; input.dataset.raw=''; return; }
+    if (!Number.isFinite(value)) { input.value=''; input.dataset.raw=''; input.dataset.cents=''; return; }
     const cents=Math.round(value*100);
+    input.dataset.cents=String(cents);
     input.dataset.raw=(cents/100).toFixed(2);
     input.value=(cents/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
   };
