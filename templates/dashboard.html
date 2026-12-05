@@ -1,8 +1,9 @@
-﻿{% extends 'base.html' %}{% block content %}
+{% extends 'base.html' %}{% from '_icons.html' import icon %}{% block content %}
 
 
 <div class="heading">
   <div><p class="eyebrow">Painel</p><h1>Visão geral</h1><p class="sub">{{ periods[period] }} · {{ p_start }} a {{ p_end }} · comparado a {{ prev_label }}</p></div>
+  <div class="actions"><a class="button ghost" href="{{ url_for('reports') }}">{{ icon('relatorios') }} Relatórios</a><a class="button" href="{{ url_for('dashboard_list', group='pendentes') }}">{{ icon('receber') }} Registrar recebimento</a></div>
 </div>
 
 <form method="get" class="period-bar" aria-label="Período">
@@ -23,8 +24,9 @@
 <section data-tab="Financeiro" id="financeiro">
   <div class="kpis">
     {% for k in kpis %}
+    {% set ico = {'Faturamento':['receber',''],'Lucro':['lucro','ok'],'Margem':['margem',''],'Custos':['custo','costs'],'Receita recorrente (MRR)':['recorrente',''],'Custo mensal de manutenção':['custo','costs']}[k.label] or ['dinheiro',''] %}
     <a class="panel kpi" href="{{ k.url }}">
-      <span class="kpi-label">{{ k.label }}</span>
+      <span class="kpi-top"><span class="kpi-label">{{ k.label }}</span><span class="kpi-ico {{ ico[1] }}">{{ icon(ico[0]) }}</span></span>
       {% if k.pp %}<strong class="num">{{ (k.pct|string|replace('.', ',')) ~ '%' if k.pct != null else '—' }}</strong>
       {% else %}<strong class="num {{ 'neg' if k.signed and k.value < 0 else '' }}">{{ k.value|brl }}</strong>{% endif %}
       <span class="kpi-foot">
@@ -35,11 +37,10 @@
       </span>
     </a>
     {% endfor %}
-    <a class="panel kpi" href="{{ url_for('dashboard_list', group='pendentes') }}"><span class="kpi-label">A receber</span><strong class="num">{{ pending|brl }}</strong><span class="kpi-foot"><span>saldo aberto, todos os vencimentos</span></span></a>
-    <a class="panel kpi{% if overdue_total %} hot{% endif %}" href="{{ url_for('dashboard_list', group='atrasadas') }}"><span class="kpi-label">Atrasado</span><strong class="num {{ 'neg' if overdue_total else '' }}">{{ overdue_total|brl }}</strong><span class="kpi-foot"><span>{{ groups['atrasadas'][1]|length }} cobrança(s) vencida(s)</span></span></a>
+    <a class="panel kpi" href="{{ url_for('dashboard_list', group='pendentes') }}"><span class="kpi-top"><span class="kpi-label">A receber</span><span class="kpi-ico warn">{{ icon('relogio') }}</span></span><strong class="num">{{ pending|brl }}</strong><span class="kpi-foot"><span>saldo aberto, todos os vencimentos</span></span></a>
+    <a class="panel kpi{% if overdue_total %} hot{% endif %}" href="{{ url_for('dashboard_list', group='atrasadas') }}"><span class="kpi-top"><span class="kpi-label">Atrasado</span><span class="kpi-ico danger">{{ icon('alerta') }}</span></span><strong class="num {{ 'neg' if overdue_total else '' }}">{{ overdue_total|brl }}</strong><span class="kpi-foot"><span>{{ groups['atrasadas'][1]|length }} cobrança(s) vencida(s)</span></span></a>
   </div>
 
-  <details class="panel dashboard-extra"><summary>Ver análises e gráficos</summary>
   <section class="panel">
     <div class="panel-head"><h2>Faturamento, custos e lucro · últimos 12 meses</h2>
       <ul class="legend"><li><i class="sw revenue"></i>Receita</li><li><i class="sw costs"></i>Custos</li><li><i class="sw profit"></i>Lucro</li></ul></div>
@@ -79,7 +80,6 @@
       <details class="help"><summary>Como o lucro é calculado</summary><p>Lucro = recebido de fato (principal + juros, sem estornos) − custos de criação − manutenção acumulada. Custos por período contam criação pela data e manutenção por mês ativo (anual ÷ 12). Previsto e pendente não entram no lucro. A variação compara com o período anterior de mesmo tamanho. O MRR usa a situação atual dos projetos.</p></details>
     </section>
   </div>
-  </details>
 </section>
 
 <section data-tab="Alertas" id="alertas" data-count="{{ ns.total }}" data-hot="{{ 1 if ns.urgent else '' }}">

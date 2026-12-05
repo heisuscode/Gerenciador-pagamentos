@@ -1,10 +1,10 @@
-{% extends 'base.html' %}{% block content %}
+{% extends 'base.html' %}{% from '_icons.html' import icon %}{% block content %}
 <div class="heading"><div><p class="eyebrow">Relacionamentos</p><h1>Clientes</h1><p class="sub">{{ rows|length }} cliente(s) na lista</p></div></div>
 <div data-tabs>
 <section data-tab="Lista" id="lista" data-count="{{ rows|length }}">
   <section class="panel">
     <form method="get" class="inline"><label>Pesquisar<input name="q" value="{{ request.args.get('q','') }}" placeholder="Nome, empresa ou contato"></label><label>Situação<select name="status"><option value="">Todas</option><option value="ativo" {% if request.args.get('status') == 'ativo' %}selected{% endif %}>Ativos</option><option value="inativo" {% if request.args.get('status') == 'inativo' %}selected{% endif %}>Arquivados</option></select></label><button>Buscar</button></form>
-    <div class="table"><table class="sortable"><thead><tr><th>Nome</th><th>Empresa</th><th>Contato</th><th>Situação</th><th></th></tr></thead><tbody>{% for c in rows %}<tr><td><a href="{{ url_for('edit_client', client_id=c.id) }}">{{ c.name }}</a></td><td>{{ c.company or '—' }}</td><td>{{ c.whatsapp or c.phone or c.email or '—' }}</td><td>{% if c.active %}<span class="badge ok">ativo</span>{% else %}<span class="badge">arquivado</span>{% endif %}</td><td><a href="{{ url_for('client_whatsapp', client_id=c.id) }}">WhatsApp</a></td></tr>{% else %}<tr><td colspan="5" class="empty">Nenhum cliente encontrado. <a href="#novo">Cadastrar cliente</a></td></tr>{% endfor %}</tbody></table></div>
+    <div class="table"><table class="sortable"><thead><tr><th>Nome</th><th>Empresa</th><th>Contato</th><th>Situação</th><th></th></tr></thead><tbody>{% for c in rows %}<tr><td><a href="{{ url_for('edit_client', client_id=c.id) }}">{{ c.name }}</a></td><td>{{ c.company or '—' }}</td><td>{{ c.whatsapp or c.phone or c.email or '—' }}</td><td>{% if c.active %}<span class="badge ok">ativo</span>{% else %}<span class="badge">arquivado</span>{% endif %}</td><td><a class="button ghost small" href="{{ url_for('client_whatsapp', client_id=c.id) }}">{{ icon('whatsapp') }} WhatsApp</a></td></tr>{% else %}<tr><td colspan="5" class="empty">Nenhum cliente encontrado. <a href="#novo">Cadastrar cliente</a></td></tr>{% endfor %}</tbody></table></div>
   </section>
 </section>
 <section data-tab="Cadastrar cliente" id="novo">

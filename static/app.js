@@ -2,18 +2,35 @@ document.querySelectorAll('[data-back]').forEach(link=>link.addEventListener('cl
   if (history.length > 1) { event.preventDefault(); history.back(); }
 }));
 
-// Menu compacto para telas pequenas; sem JavaScript os links continuam visíveis.
+// Menu lateral em gaveta no celular.
 const navToggle=document.querySelector('.nav-toggle');
-const mainNavigation=document.getElementById('main-navigation');
-if (navToggle && mainNavigation) {
-  document.documentElement.classList.add('js-menu-ready');
-  navToggle.setAttribute('aria-expanded','false');
-  navToggle.addEventListener('click',()=>{
-    const open=navToggle.getAttribute('aria-expanded')!=='true';
-    navToggle.setAttribute('aria-expanded',String(open));
-    mainNavigation.classList.toggle('menu-open',open);
-  });
-}
+const sidebar=document.getElementById('sidebar');
+const scrim=document.querySelector('.scrim');
+const setNav=open=>{
+  if (!sidebar) return;
+  sidebar.classList.toggle('open',open);
+  if (scrim) scrim.hidden=!open;
+  navToggle?.setAttribute('aria-expanded',String(open));
+  if (open) sidebar.querySelector('nav a')?.focus(); else if (sidebar.contains(document.activeElement)) navToggle?.focus();
+};
+navToggle?.addEventListener('click',()=>setNav(!sidebar.classList.contains('open')));
+document.querySelectorAll('[data-nav-close]').forEach(el=>el.addEventListener('click',()=>setNav(false)));
+
+// Mostrar/ocultar senha.
+document.querySelectorAll('[data-reveal]').forEach(btn=>btn.addEventListener('click',()=>{
+  const input=btn.parentElement.querySelector('input');
+  const show=input.type==='password';
+  input.type=show?'text':'password';
+  btn.setAttribute('aria-pressed',String(show));
+  btn.setAttribute('aria-label',show?'Ocultar senha':'Mostrar senha');
+  btn.querySelector('use')?.setAttribute('href','/static/icons.svg#'+(show?'olho-off':'olho'));
+}));
+
+// Evita envio duplo e mostra que está processando.
+document.querySelectorAll('form[data-loading]').forEach(form=>form.addEventListener('submit',()=>{
+  const btn=form.querySelector('button:not([type=button])');
+  if (btn) { btn.disabled=true; btn.textContent='Entrando…'; }
+}));
 
 // Mostra dados de pagamento apenas quando o recebimento já ocorreu.
 document.querySelectorAll('form').forEach(form => {
@@ -136,7 +153,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     document.getElementById('busca')?.focus();
   }
-  if (e.key === 'Escape') document.querySelectorAll('.new-menu[open]').forEach(m => (m.open = false));
+  if (e.key === 'Escape') { document.querySelectorAll('.new-menu[open]').forEach(m => (m.open = false)); if (sidebar?.classList.contains('open')) setNav(false); }
 });
 
 // Ordenação: clique no cabeçalho de qualquer <table class="sortable">.

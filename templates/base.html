@@ -1,5 +1,5 @@
-﻿{%- set path = request.path -%}
-{%- macro icon(name) -%}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#{{ name }}"></use></svg>{%- endmacro -%}
+﻿{%- from '_icons.html' import icon -%}
+{%- set path = request.path -%}
 {%- macro nav(href, label, ico, prefixes=[], count=0, hot=false) -%}
 {%- set active = path == href or (prefixes and is_active(path, prefixes)) -%}
 <a href="{{ href }}"{% if active %} class="active" aria-current="page"{% endif %}>{{ icon(ico) }}<span>{{ label }}</span>{% if count %}<span class="count{{ ' hot' if hot else '' }}">{{ count }}</span>{% endif %}</a>
@@ -9,7 +9,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05060f">
 <title>HeisusCode · Gestão</title>
+<link rel="icon" href="{{ url_for('static',filename='favicon.svg') }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
 <script src="{{ url_for('static',filename='masks.js') }}" defer></script>
 <script src="{{ url_for('static',filename='app.js') }}" defer></script>
@@ -17,9 +19,11 @@
 <body>
 <a class="skip" href="#conteudo">Pular para o conteúdo</a>
 <div class="layout">
-<aside>
-  <a class="brand" href="/">◈ HeisusCode <small>GESTÃO</small></a>
-  <button class="nav-toggle" type="button" aria-controls="main-navigation" aria-expanded="true">Menu <span aria-hidden="true">☰</span></button>
+<aside id="sidebar" aria-label="Menu lateral">
+  <div class="aside-head">
+    <a class="brand" href="/" aria-label="HeisusCode Gestão, ir ao painel"><span class="brand-mark">{{ icon('logo') }}</span><span>HeisusCode<small>Gestão</small></span></a>
+    <button class="icon-btn nav-close" type="button" aria-label="Fechar menu" data-nav-close>{{ icon('fechar') }}</button>
+  </div>
   <nav id="main-navigation" aria-label="Principal">
     {{ nav('/', 'Painel', 'painel', ['/painel'], nav_counts.atrasadas, true) }}
     <span class="nav-label">Relacionamento</span>
@@ -35,27 +39,34 @@
     {% if g.user and g.user.role == "admin" %}{{ nav(url_for('company_settings'), 'Configurações', 'config', ['/configuracoes', '/usuarios']) }}{% endif %}
     {{ nav(url_for('change_password'), 'Trocar senha', 'senha') }}
   </nav>
-  <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="secondary">Sair</button></form>
+  <div class="user-card">
+    <span class="avatar" aria-hidden="true">{{ (g.user.email or '?')[0]|upper if g.user else '?' }}</span>
+    <span class="user-info"><strong>{{ g.user.email if g.user else '' }}</strong><small>{{ 'Administrador' if g.user and g.user.role == 'admin' else 'Membro' }}</small></span>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="icon-btn" title="Sair" aria-label="Sair">{{ icon('sair') }}</button></form>
+  </div>
 </aside>
+<div class="scrim" data-nav-close hidden></div>
 <main id="conteudo">
   <div class="topbar">
+    <button class="icon-btn nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Abrir menu">{{ icon('menu') }}</button>
     <form class="search" method="get" action="{{ url_for('search') }}" role="search">{{ icon('busca') }}<input id="busca" name="q" placeholder="Buscar cliente, projeto, cobrança…" aria-label="Buscar" value="{{ request.args.get('q', '') if path == '/buscar' else '' }}"><kbd>Ctrl K</kbd></form>
-    <details class="new-menu"><summary class="button">{{ icon('mais') }} Novo</summary>
+    <details class="new-menu"><summary class="button">{{ icon('mais') }}<span>Novo</span></summary>
       <div class="menu">
-        <a href="{{ url_for('clients') }}#novo">Cliente</a>
-        <a href="{{ url_for('projects') }}#novo">Projeto</a>
-        <a href="{{ url_for('diagnostics') }}#novo">Diagnóstico</a>
-        <a href="{{ url_for('dashboard_list', group='pendentes') }}">Recebimento</a>
+        <a href="{{ url_for('clients') }}#novo">{{ icon('clientes') }} Cliente</a>
+        <a href="{{ url_for('projects') }}#novo">{{ icon('projetos') }} Projeto</a>
+        <a href="{{ url_for('diagnostics') }}#novo">{{ icon('diagnosticos') }} Diagnóstico</a>
+        <a href="{{ url_for('dashboard_list', group='pendentes') }}">{{ icon('receber') }} Recebimento</a>
       </div>
     </details>
   </div>
+  <div class="page">
   <nav class="crumbs" aria-label="Você está em">{% block crumbs %}{% endblock %}</nav>
   {% for message in get_flashed_messages() %}
   <div class="alert ok" role="status"><div><p>{{ message }}</p></div><button type="button" class="close" aria-label="Fechar">×</button></div>
   {% endfor %}
   {% block content %}{% endblock %}
+  </div>
 </main>
 </div>
 </body>
 </html>
-
