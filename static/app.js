@@ -197,3 +197,16 @@ document.querySelectorAll('[data-chips]').forEach(group => {
     if (empty) empty.hidden = shown > 0;
   }));
 });
+
+// Filtro rápido em listas: <input data-filter-list="id-da-lista"> esconde linhas [data-row] que não contêm o texto.
+document.querySelectorAll('[data-filter-list]').forEach(input => {
+  const list = document.getElementById(input.dataset.filterList);
+  const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  input.addEventListener('input', () => {
+    const q = norm(input.value.trim());
+    let shown = 0;
+    list.querySelectorAll('[data-row]').forEach(r => { r.hidden = q && !norm(r.textContent).includes(q); if (!r.hidden) shown++; });
+    const empty = list.querySelector('[data-filter-empty]');
+    if (empty) empty.hidden = shown > 0;
+  });
+});

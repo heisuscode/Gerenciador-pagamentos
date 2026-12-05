@@ -1,7 +1,24 @@
-{% extends 'base.html' %}{% block crumbs %}<a href="/">Painel</a><span>{{ title }}</span>{% endblock %}{% block content %}
-<div class="heading"><div><p class="eyebrow">Painel</p><h1>{{ title }}</h1><p class="sub">{{ items|length }} registro(s) · dados atuais</p></div><a class="button ghost" href="{{ url_for('dashboard') }}">Voltar ao painel</a></div>
-<section class="panel"><ul class="list">
-{% for item in items %}<li><a href="{{ item.url }}">{{ item.label }}</a><span class="meta">{{ item.detail }}{% if item.whatsapp_url %} · <a href="{{ item.whatsapp_url }}">Preparar cobrança no WhatsApp</a>{% endif %}</span></li>
-{% else %}<li class="empty">Nenhum registro.</li>{% endfor %}
-</ul></section>
+{% extends 'base.html' %}{% from '_icons.html' import icon %}
+{% block crumbs %}{% set current = request.path.split('/')[2] %}{% set tabs = 'pendentes:Em aberto|atrasadas:Atrasadas|proximas:Vencem em breve|mensalidades-atrasadas:Mensalidades atrasadas|entrada-pendente:Entradas pendentes|restante-pendente:Restantes em aberto' %}{% set is_charge = (('|' + tabs + '|').indexOf('|' + current + ':') >= 0) %}<a href="/">Início</a>{% if is_charge %}<a href="/painel/pendentes">Cobranças</a>{% endif %}<span>{{ title }}</span>{% endblock %}
+{% block content %}{% set current = request.path.split('/')[2] %}{% set tabs = 'pendentes:Em aberto|atrasadas:Atrasadas|proximas:Vencem em breve|mensalidades-atrasadas:Mensalidades atrasadas|entrada-pendente:Entradas pendentes|restante-pendente:Restantes em aberto' %}{% set is_charge = (('|' + tabs + '|').indexOf('|' + current + ':') >= 0) %}
+<div class="heading">
+  <div><p class="eyebrow">{{ 'Financeiro' if is_charge else 'Início' }}</p><h1>{{ 'Cobranças' if is_charge else title }}</h1><p class="sub">{% if is_charge %}{{ title }} · {% endif %}{{ items|length }} registro(s)</p></div>
+  <div class="actions">{% if is_charge %}<a class="button ghost" href="/exportar.csv">{{ icon('exportar') }} Exportar CSV</a><a class="button ghost" href="{{ url_for('reports') }}">{{ icon('relatorios') }} Relatório</a>{% else %}<a class="button ghost" href="{{ url_for('dashboard') }}">{{ icon('voltar') }} Início</a>{% endif %}</div>
+</div>
+{% if is_charge %}<nav class="chips period-bar" aria-label="Tipo de cobrança">{% for pair in tabs.split('|') %}{% set t = pair.split(':') %}<a class="chip{% if t[0] == current %} active{% endif %}" href="/painel/{{ t[0] }}"{% if t[0] == current %} aria-current="page"{% endif %}>{{ t[1] }}</a>{% endfor %}</nav>{% endif %}
+<section class="panel">
+  {% if items|length > 5 %}<label class="filter-box">{{ icon('busca') }}<input type="search" placeholder="Filtrar nesta lista por cliente ou projeto" aria-label="Filtrar nesta lista" data-filter-list="lista-itens"></label>{% endif %}
+  <ul class="rows" id="lista-itens">
+  {% for item in items %}{% set is_bill = item.url.indexOf('/cobrancas/') == 0 %}
+    <li data-row>
+      <div class="row-main"><a href="{{ item.url }}">{{ item.label }}</a><span class="meta">{{ item.detail }}</span></div>
+      <div class="row-actions">
+        {% if item.whatsapp_url %}<a class="button ghost small" href="{{ item.whatsapp_url }}">{{ icon('whatsapp') }} Cobrar</a>{% endif %}
+        {% if is_bill %}<a class="button small" href="{{ item.url }}#receber">{{ icon('receber') }} Receber</a>{% else %}<a class="button ghost small" href="{{ item.url }}">Abrir {{ icon('seta') }}</a>{% endif %}
+      </div>
+    </li>
+  {% else %}<li class="empty">Nada por aqui.</li>{% endfor %}
+    <li class="empty" data-filter-empty hidden>Nenhum resultado para esse filtro.</li>
+  </ul>
+</section>
 {% endblock %}

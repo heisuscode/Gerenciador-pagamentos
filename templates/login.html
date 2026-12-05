@@ -5,43 +5,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#05060f">
-<title>Entrar · HeisusCode</title>
+<title>Entrar · Heisus Code Gestão</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
 <script src="/static/app.js" defer></script>
 </head>
 <body class="auth">
-<main class="auth-grid">
-  <section class="auth-brand" aria-hidden="true">
-    <a class="brand" href="/login" tabindex="-1"><span class="brand-mark">{{ icon('logo') }}</span><span>HeisusCode<small>Gestão</small></span></a>
-    <div>
-      <h2>Clientes, projetos e pagamentos num só lugar.</h2>
-      <ul class="auth-points">
-        <li>{{ icon('receber') }}<span><strong>Cobranças em dia</strong>Entradas, restantes e mensalidades com alertas de atraso.</span></li>
-        <li>{{ icon('lucro') }}<span><strong>Lucro por projeto</strong>Receita, custos e margem calculados para você.</span></li>
-        <li>{{ icon('contrato') }}<span><strong>Contratos e etapas</strong>Do diagnóstico à entrega, tudo com histórico.</span></li>
-      </ul>
+<header class="auth-top">
+  <span class="logo big" aria-label="Heisus Code"><span class="pa">HEISUS</span><span class="pb">CODE</span></span>
+  <a class="site" href="https://heisuscode.dev" rel="noopener">heisuscode.dev ↗</a>
+</header>
+<main class="auth-main">
+  <div>
+    <div class="auth-hero">
+      <p class="eyebrow">Área restrita</p>
+      <h1>Bem-vindo de volta</h1>
+      <p>Clientes, projetos e pagamentos da Heisus Code em um só lugar.</p>
     </div>
-    <p class="auth-foot">heisuscode.dev</p>
-  </section>
-
-  <section class="auth-card">
-    <span class="brand-mark auth-mark">{{ icon('logo') }}</span>
-    <h1>Bem-vindo de volta</h1>
-    <p class="sub">Entre para acessar seu painel de gestão.</p>
-    {% for message in get_flashed_messages() %}<div class="alert danger" role="alert"><div><p>{{ message }}</p></div></div>{% endfor %}
-    <form method="post" data-loading>
-      <input type="hidden" name="csrf" value="{{ csrf() }}">
-      <label>E-mail
-        <span class="field">{{ icon('email') }}<input name="email" type="email" required autocomplete="username" placeholder="voce@empresa.com" autofocus></span>
-      </label>
-      <label>Senha
-        <span class="field">{{ icon('senha') }}<input name="password" type="password" required autocomplete="current-password" placeholder="Sua senha"><button type="button" class="icon-btn reveal" aria-label="Mostrar senha" aria-pressed="false" data-reveal>{{ icon('olho') }}</button></span>
-      </label>
-      <button class="block">Entrar <span aria-hidden="true">→</span></button>
-    </form>
-    <p class="auth-note">{{ icon('escudo') }} Acesso privado e protegido. Esqueceu a senha? Fale com o administrador.</p>
-  </section>
+    <section class="auth-card" aria-label="Entrar">
+      {% for message in get_flashed_messages() %}<div class="alert danger" role="alert"><div><p>{{ message }}</p></div></div>{% endfor %}
+      <form method="post" data-loading>
+        <input type="hidden" name="csrf" value="{{ csrf() }}">
+        <label>E-mail
+          <span class="field">{{ icon('email') }}<input name="email" type="email" required autocomplete="username" placeholder="voce@heisuscode.dev" autofocus></span>
+        </label>
+        <label>Senha
+          <span class="field">{{ icon('senha') }}<input name="password" type="password" required autocomplete="current-password" placeholder="Sua senha"><button type="button" class="icon-btn reveal" aria-label="Mostrar senha" aria-pressed="false" data-reveal>{{ icon('olho') }}</button></span>
+        </label>
+        <button class="block">Entrar no painel</button>
+      </form>
+      <p class="auth-note">{{ icon('escudo') }} Acesso protegido. Esqueceu a senha? Fale com o administrador.</p>
+    </section>
+    <ul class="auth-points" aria-label="O que você encontra">
+      <li>{{ icon('receber') }} Cobranças</li>
+      <li>{{ icon('projetos') }} Projetos</li>
+      <li>{{ icon('lucro') }} Lucro</li>
+      <li>{{ icon('contrato') }} Contratos</li>
+    </ul>
+  </div>
 </main>
+<p class="auth-foot">© Heisus Code · Gestão interna</p>
 </body>
 </html>

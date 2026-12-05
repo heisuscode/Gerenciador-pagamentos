@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% from '_icons.html' import icon %}{% block content %}
-<div class="heading"><div><p class="eyebrow">Relacionamentos</p><h1>Clientes</h1><p class="sub">{{ rows|length }} cliente(s) na lista</p></div></div>
+<div class="heading"><div><p class="eyebrow">Relacionamentos</p><h1>Clientes</h1><p class="sub">{{ rows|length }} cliente(s) na lista</p></div><div class="actions"><a class="button" href="#novo">{{ icon('mais') }} Novo cliente</a></div></div>
 <div data-tabs>
 <section data-tab="Lista" id="lista" data-count="{{ rows|length }}">
   <section class="panel">

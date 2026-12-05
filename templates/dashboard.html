@@ -1,122 +1,154 @@
 {% extends 'base.html' %}{% from '_icons.html' import icon %}{% block content %}
-
+{%- set k0 = kpis[0] -%}
+{%- set late = overdue_total -%}
+{%- set due = (pending - overdue_total) if pending > overdue_total else 0 -%}
+{%- set got = k0.value if k0.value > 0 else 0 -%}
+{%- set whole = got + due + late -%}
 
 <div class="heading">
   <div><p class="eyebrow">Painel</p><h1>Visão geral</h1><p class="sub">{{ periods[period] }} · {{ p_start }} a {{ p_end }} · comparado a {{ prev_label }}</p></div>
   <div class="actions"><a class="button ghost" href="{{ url_for('reports') }}">{{ icon('relatorios') }} Relatórios</a><a class="button" href="{{ url_for('dashboard_list', group='pendentes') }}">{{ icon('receber') }} Registrar recebimento</a></div>
 </div>
 
-<form method="get" class="period-bar" aria-label="Período">
-  <nav class="chips">{% for k, label in periods %}{% if k != 'personalizado' %}<a class="chip{% if period == k %} active{% endif %}" href="{{ url_for('dashboard', periodo=k) }}"{% if period == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endif %}{% endfor %}</nav>
-  <input type="hidden" name="periodo" value="personalizado">
-  <label class="inline-field">De<input type="date" name="inicio" value="{{ p_start if period == 'personalizado' else '' }}" required></label>
-  <label class="inline-field">Até<input type="date" name="fim" value="{{ p_end if period == 'personalizado' else '' }}" required></label>
-  <button class="button ghost small">Aplicar</button>
-</form>
+<div class="period-bar" aria-label="Período">
+  <nav class="chips" aria-label="Período do painel">{% for k, label in periods %}{% if k != 'personalizado' %}<a class="chip{% if period == k %} active{% endif %}" href="{{ url_for('dashboard', periodo=k) }}"{% if period == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endif %}{% endfor %}</nav>
+  <details class="custom-period"{% if period == 'personalizado' %} open{% endif %}><summary>{{ icon('calendario') }} Personalizado</summary>
+    <form method="get"><input type="hidden" name="periodo" value="personalizado">
+      <label class="inline-field">De<input type="date" name="inicio" value="{{ p_start if period == 'personalizado' else '' }}" required></label>
+      <label class="inline-field">Até<input type="date" name="fim" value="{{ p_end if period == 'personalizado' else '' }}" required></label>
+      <button class="button ghost small">Aplicar</button>
+    </form>
+  </details>
+</div>
 
-{% if ns.urgent %}
-<div class="alert danger" role="alert"><div><p><strong>{{ ns.urgent }} item(ns) urgente(s)</strong>: cobranças atrasadas, restantes em aberto, projetos no prejuízo ou cancelamentos pendentes. <a href="#alertas">Ver alertas</a></p></div></div>
-{% elif ns.total %}
-<div class="alert warn" role="status"><div><p><strong>{{ ns.total }} alerta(s)</strong> precisam da sua atenção. <a href="#alertas">Ver alertas</a></p></div></div>
-{% endif %}
-
-<div data-tabs>
-<section data-tab="Financeiro" id="financeiro">
-  <div class="kpis">
-    {% for k in kpis %}
-    {% set ico = {'Faturamento':['receber',''],'Lucro':['lucro','ok'],'Margem':['margem',''],'Custos':['custo','costs'],'Receita recorrente (MRR)':['recorrente',''],'Custo mensal de manutenção':['custo','costs']}[k.label] or ['dinheiro',''] %}
-    <a class="panel kpi" href="{{ k.url }}">
-      <span class="kpi-top"><span class="kpi-label">{{ k.label }}</span><span class="kpi-ico {{ ico[1] }}">{{ icon(ico[0]) }}</span></span>
-      {% if k.pp %}<strong class="num">{{ (k.pct|string|replace('.', ',')) ~ '%' if k.pct != null else '—' }}</strong>
-      {% else %}<strong class="num {{ 'neg' if k.signed and k.value < 0 else '' }}">{{ k.value|brl }}</strong>{% endif %}
-      <span class="kpi-foot">
-        {% if k.delta != null %}{% set up = k.delta > 0 %}{% set good = (up and k.good_up) or (not up and not k.good_up) %}
-        <span class="delta {% if k.delta == 0 %}flat{% elif good %}good{% else %}bad{% endif %}">{% if up %}▲{% elif k.delta < 0 %}▼{% else %}•{% endif %} {{ k.delta|abs|string|replace('.', ',') }}{{ ' p.p.' if k.pp else '%' }}</span>
-        {% else %}<span class="delta flat">sem base anterior</span>{% endif %}
-        <span>{{ k.hint }}</span>
-      </span>
-    </a>
-    {% endfor %}
-    <a class="panel kpi" href="{{ url_for('dashboard_list', group='pendentes') }}"><span class="kpi-top"><span class="kpi-label">A receber</span><span class="kpi-ico warn">{{ icon('relogio') }}</span></span><strong class="num">{{ pending|brl }}</strong><span class="kpi-foot"><span>saldo aberto, todos os vencimentos</span></span></a>
-    <a class="panel kpi{% if overdue_total %} hot{% endif %}" href="{{ url_for('dashboard_list', group='atrasadas') }}"><span class="kpi-top"><span class="kpi-label">Atrasado</span><span class="kpi-ico danger">{{ icon('alerta') }}</span></span><strong class="num {{ 'neg' if overdue_total else '' }}">{{ overdue_total|brl }}</strong><span class="kpi-foot"><span>{{ groups['atrasadas'][1]|length }} cobrança(s) vencida(s)</span></span></a>
-  </div>
-
-  <section class="panel">
-    <div class="panel-head"><h2>Faturamento, custos e lucro · últimos 12 meses</h2>
-      <ul class="legend"><li><i class="sw revenue"></i>Receita</li><li><i class="sw costs"></i>Custos</li><li><i class="sw profit"></i>Lucro</li></ul></div>
-    <svg class="chart" viewBox="0 0 {{ bars.w }} {{ bars.h }}" role="img" aria-label="Receita, custos e lucro por mês nos últimos 12 meses">
-      {% for t in bars.ticks %}<line class="grid-line" x1="{{ bars.left }}" x2="{{ bars.w - 8 }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="tick" x="{{ bars.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.value|brl_short }}</text>{% endfor %}
-      <line class="zero-line" x1="{{ bars.left }}" x2="{{ bars.w - 8 }}" y1="{{ bars.zero }}" y2="{{ bars.zero }}"/>
-      {% for b in bars.bars %}<rect class="bar {{ b.cls }}" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="2"><title>{{ b.title }}</title></rect>{% endfor %}
-      {% for l in bars.labels %}<text class="tick" x="{{ l.x }}" y="{{ bars.h - 6 }}" text-anchor="middle">{{ l.text }}</text>{% endfor %}
-    </svg>
-    <details class="help"><summary>Ver dados em tabela</summary><div class="table"><table><tr><th>Mês</th><th class="num">Receita</th><th class="num">Custos</th><th class="num">Lucro</th><th class="num">MRR</th></tr>{% for m in months_series|reverse %}<tr><td><a href="{{ url_for('reports', start=m.start, end=m.end) }}">{{ m.label }}</a></td><td class="num">{{ m.revenue|brl }}</td><td class="num">{{ m.costs|brl }}</td><td class="num {% if m.profit > 0 %}pos{% elif m.profit < 0 %}neg{% endif %}">{{ m.profit|brl }}</td><td class="num">{{ m.mrr|brl }}</td></tr>{% endfor %}</table></div></details>
+<div class="overview">
+  <section class="panel hero" aria-labelledby="hero-title">
+    <p class="kpi-label" id="hero-title">Recebido no período</p>
+    <div class="hero-figure">
+      <strong>{{ k0.value|brl }}</strong>
+      {% if k0.delta != null %}{% set up = k0.delta > 0 %}<span class="delta {% if k0.delta == 0 %}flat{% elif up %}good{% else %}bad{% endif %}">{% if up %}▲{% elif k0.delta < 0 %}▼{% else %}•{% endif %} {{ k0.delta|abs|string|replace('.', ',') }}% vs. anterior</span>{% else %}<span class="delta flat">sem base anterior</span>{% endif %}
+    </div>
+    <p class="meta">{{ k0.hint }}</p>
+    <div class="ledger">
+      <svg class="ledger-bar" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="Recebido {{ got|brl }}, a vencer {{ due|brl }}, atrasado {{ late|brl }}">
+        {% if whole > 0 %}{% set w1 = got * 100 / whole %}{% set w2 = due * 100 / whole %}{% set w3 = late * 100 / whole %}
+        <rect class="paid" x="0" y="0" width="{{ w1|round(2) }}" height="12"/>
+        <rect class="due" x="{{ w1|round(2) }}" y="0" width="{{ w2|round(2) }}" height="12"/>
+        <rect class="late" x="{{ (w1 + w2)|round(2) }}" y="0" width="{{ w3|round(2) }}" height="12"/>
+        {% endif %}
+      </svg>
+      <div class="ledger-legend">
+        <a class="paid" href="{{ k0.url }}"><span>Recebido</span><strong>{{ got|brl }}</strong></a>
+        <a class="due" href="{{ url_for('dashboard_list', group='pendentes') }}"><span>A vencer</span><strong>{{ due|brl }}</strong></a>
+        <a class="late" href="{{ url_for('dashboard_list', group='atrasadas') }}"><span>Atrasado</span><strong>{{ late|brl }}</strong></a>
+      </div>
+    </div>
   </section>
 
-    <section class="panel"><h2>Receita recorrente (MRR)</h2>
-      <svg class="chart" viewBox="0 0 {{ mrr_line.w }} {{ mrr_line.h }}" role="img" aria-label="Evolução da receita recorrente mensal">
-        {% for t in mrr_line.ticks %}<line class="grid-line" x1="{{ mrr_line.left }}" x2="{{ mrr_line.w - 12 }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="tick" x="{{ mrr_line.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.value|brl_short }}</text>{% endfor %}
-        <polyline class="line revenue" points="{{ mrr_line.path }}"/>
-        {% for q in mrr_line.points %}<circle class="dot revenue" cx="{{ q.x }}" cy="{{ q.y }}" r="4"><title>MRR {{ q.label }}: {{ q.value|brl }}</title></circle>{% if loop.index0 % 2 == 1 or loop.last %}<text class="tick" x="{{ q.x }}" y="{{ mrr_line.h - 6 }}" text-anchor="middle">{{ q.label.slice(0,2) }}/{{ q.label.slice(-2) }}</text>{% endif %}{% endfor %}
-      </svg>
-    </section>
-  <div class="cols">
-    <section class="panel"><h2>Receita por cliente · top 5</h2>
-      <ul class="hbars">{% for c in top_clients %}<li><a href="{{ url_for('edit_client', client_id=c.id) }}">{{ c.name }}</a><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="bar revenue" width="{{ (c.total * 100 / top_max)|round(1) }}" height="8" rx="2"/></svg><span class="num">{{ c.total|brl }}</span></li>{% else %}<li class="empty">Nenhum recebimento no período.</li>{% endfor %}</ul>
-    </section>
-    <section class="panel"><h2>Recebimentos por forma de pagamento</h2>
-      <ul class="hbars">{% for m in methods %}<li><a href="{{ url_for('reports', start=p_start, end=p_end, method=m.method) }}">{{ m.method }}</a><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="bar revenue" width="{{ (m.total * 100 / methods_max)|round(1) }}" height="8" rx="2"/></svg><span class="num">{{ m.total|brl }} · {{ m.n }}x</span></li>{% else %}<li class="empty">Nenhum recebimento no período.</li>{% endfor %}</ul>
-    </section>
-  </div>
+  <section class="panel attention" aria-labelledby="att-title">
+    <div class="panel-head"><h2 id="att-title">Precisa de atenção</h2>{% if ns.total %}<a class="panel-link" href="#alertas">Ver tudo</a>{% endif %}</div>
+    {% set shown = 0 %}
+    <ul class="attention-list">
+    {% for key in alert_keys %}{% set items = groups[key][1] %}{% if items|length %}{% set sev = severity[key] or 'info' %}
+      <li class="{{ sev }}"><a href="{{ url_for('dashboard_list', group=key) }}"><span class="sev">{{ icon('alerta' if sev == 'danger' else ('relogio' if sev == 'warn' else 'info')) }}</span><span class="label">{{ groups[key][0] }}</span><span class="n">{{ items|length }}</span></a></li>
+    {% endif %}{% endfor %}
+    </ul>
+    {% if not ns.total %}<div class="all-clear">{{ icon('check-circulo') }}<p>Tudo em dia. Nenhuma pendência agora.</p></div>{% endif %}
+  </section>
+</div>
 
-  <div class="cols wide-first">
-    <section class="panel"><h2>Projetos mais lucrativos</h2>
-      <div class="table"><table><tr><th>Projeto</th><th class="num">Recebido</th><th class="num">Custos</th><th class="num">Lucro</th><th class="num">Margem</th></tr>
-      {% for p in best %}{% set sm = summaries[p.id] %}<tr><td><a href="{{ url_for('project', project_id=p.id) }}#custos">{{ p.name }}</a><br><small class="meta">{{ p.client }}</small></td><td class="num">{{ sm.received|brl }}</td><td class="num">{{ sm.spent|brl }}</td><td class="num {% if sm.profit > 0 %}pos{% elif sm.profit < 0 %}neg{% endif %}">{{ sm.profit|brl }}</td><td class="num">{{ (sm.margin|string|replace('.', ',') ~ '%') if sm.margin != null else '—' }}</td></tr>
-      {% else %}<tr><td colspan="5" class="empty">Lance recebimentos e custos para ver o ranking.</td></tr>{% endfor %}</table></div>
-    </section>
-    <section class="panel"><h2>Projetos no prejuízo</h2>
-      <ul class="list">{% for p in worst %}{% set sm = summaries[p.id] %}<li><a href="{{ url_for('project', project_id=p.id) }}#custos">{{ p.client }} · {{ p.name }}</a><span class="num neg">{{ sm.profit|brl }}</span></li>{% else %}<li class="empty">Nenhum projeto no prejuízo.</li>{% endfor %}</ul>
-      <details class="help"><summary>Como o lucro é calculado</summary><p>Lucro = recebido de fato (principal + juros, sem estornos) − custos de criação − manutenção acumulada. Custos por período contam criação pela data e manutenção por mês ativo (anual ÷ 12). Previsto e pendente não entram no lucro. A variação compara com o período anterior de mesmo tamanho. O MRR usa a situação atual dos projetos.</p></details>
-    </section>
-  </div>
+<p class="section-title">Resultado do período</p>
+<div class="panel strip">
+  {% for k in kpis.slice(1) %}
+  {% set ico = {'Lucro':'lucro','Margem':'margem','Custos':'custo','Receita recorrente (MRR)':'recorrente','Custo mensal de manutenção':'custo'}[k.label] or 'dinheiro' %}
+  <a href="{{ k.url }}">
+    <span class="kpi-label">{{ icon(ico) }}{{ k.label }}</span>
+    {% if k.pp %}<strong class="num">{{ (k.pct|string|replace('.', ',')) ~ '%' if k.pct != null else '—' }}</strong>
+    {% else %}<strong class="num {{ 'neg' if k.signed and k.value < 0 else '' }}">{{ k.value|brl }}</strong>{% endif %}
+    <span class="kpi-foot">
+      {% if k.delta != null %}{% set up = k.delta > 0 %}{% set good = (up and k.good_up) or (not up and not k.good_up) %}
+      <span class="delta {% if k.delta == 0 %}flat{% elif good %}good{% else %}bad{% endif %}">{% if up %}▲{% elif k.delta < 0 %}▼{% else %}•{% endif %} {{ k.delta|abs|string|replace('.', ',') }}{{ ' p.p.' if k.pp else '%' }}</span>
+      {% else %}<span>{{ k.hint }}</span>{% endif %}
+    </span>
+  </a>
+  {% endfor %}
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2>Faturamento, custos e lucro · 12 meses</h2>
+    <ul class="legend"><li><i class="sw revenue"></i>Receita</li><li><i class="sw costs"></i>Custos</li><li><i class="sw profit"></i>Lucro</li></ul></div>
+  <svg class="chart" viewBox="0 0 {{ bars.w }} {{ bars.h }}" role="img" aria-label="Receita, custos e lucro por mês nos últimos 12 meses">
+    {% for t in bars.ticks %}<line class="grid-line" x1="{{ bars.left }}" x2="{{ bars.w - 8 }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="tick" x="{{ bars.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.value|brl_short }}</text>{% endfor %}
+    <line class="zero-line" x1="{{ bars.left }}" x2="{{ bars.w - 8 }}" y1="{{ bars.zero }}" y2="{{ bars.zero }}"/>
+    {% for b in bars.bars %}<rect class="bar {{ b.cls }}" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="2"><title>{{ b.title }}</title></rect>{% endfor %}
+    {% for l in bars.labels %}<text class="tick" x="{{ l.x }}" y="{{ bars.h - 6 }}" text-anchor="middle">{{ l.text }}</text>{% endfor %}
+  </svg>
+  <details class="help"><summary>Ver dados em tabela</summary><div class="table"><table><tr><th>Mês</th><th class="num">Receita</th><th class="num">Custos</th><th class="num">Lucro</th><th class="num">MRR</th></tr>{% for m in months_series|reverse %}<tr><td><a href="{{ url_for('reports', start=m.start, end=m.end) }}">{{ m.label }}</a></td><td class="num">{{ m.revenue|brl }}</td><td class="num">{{ m.costs|brl }}</td><td class="num {% if m.profit > 0 %}pos{% elif m.profit < 0 %}neg{% endif %}">{{ m.profit|brl }}</td><td class="num">{{ m.mrr|brl }}</td></tr>{% endfor %}</table></div></details>
 </section>
 
-<section data-tab="Alertas" id="alertas" data-count="{{ ns.total }}" data-hot="{{ 1 if ns.urgent else '' }}">
-  <div class="alert info"><div><p>Alertas internos, sem envio automático. Entregas, renovações e vencimentos usam a antecedência configurada. Alertas próximos: {{ advance }} dia(s).</p></div></div>
-  {% for key in alert_keys %}{% set items = groups[key][1] %}
-  <details class="alert-group {{ (severity[key] or 'info') }}{% if not items %} zero{% endif %}"{% if items and severity[key] == 'danger' %} open{% endif %}>
-    <summary>{{ groups[key][0] }} <span class="badge {{ (severity[key] or '') if items else '' }}">{{ items|length }}</span></summary>
+<div class="cols">
+  <section class="panel"><h2>Receita recorrente (MRR)</h2>
+    <svg class="chart" viewBox="0 0 {{ mrr_line.w }} {{ mrr_line.h }}" role="img" aria-label="Evolução da receita recorrente mensal">
+      {% for t in mrr_line.ticks %}<line class="grid-line" x1="{{ mrr_line.left }}" x2="{{ mrr_line.w - 12 }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="tick" x="{{ mrr_line.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.value|brl_short }}</text>{% endfor %}
+      <polyline class="line revenue" points="{{ mrr_line.path }}"/>
+      {% for q in mrr_line.points %}<circle class="dot revenue" cx="{{ q.x }}" cy="{{ q.y }}" r="4"><title>MRR {{ q.label }}: {{ q.value|brl }}</title></circle>{% if loop.index0 % 2 == 1 or loop.last %}<text class="tick" x="{{ q.x }}" y="{{ mrr_line.h - 6 }}" text-anchor="middle">{{ q.label.slice(0,2) }}/{{ q.label.slice(-2) }}</text>{% endif %}{% endfor %}
+    </svg>
+  </section>
+  <section class="panel"><h2>Receita por cliente · top 5</h2>
+    <ul class="hbars">{% for c in top_clients %}<li><a href="{{ url_for('edit_client', client_id=c.id) }}">{{ c.name }}</a><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="bar revenue" width="{{ (c.total * 100 / top_max)|round(1) }}" height="8" rx="2"/></svg><span class="num">{{ c.total|brl }}</span></li>{% else %}<li class="empty">Nenhum recebimento no período.</li>{% endfor %}</ul>
+  </section>
+  <section class="panel"><h2>Formas de pagamento</h2>
+    <ul class="hbars">{% for m in methods %}<li><a href="{{ url_for('reports', start=p_start, end=p_end, method=m.method) }}">{{ m.method }}</a><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="bar revenue" width="{{ (m.total * 100 / methods_max)|round(1) }}" height="8" rx="2"/></svg><span class="num">{{ m.total|brl }} · {{ m.n }}x</span></li>{% else %}<li class="empty">Nenhum recebimento no período.</li>{% endfor %}</ul>
+  </section>
+</div>
+
+<div class="cols wide-first">
+  <section class="panel"><h2>Projetos mais lucrativos</h2>
+    <div class="table"><table><tr><th>Projeto</th><th class="num">Recebido</th><th class="num">Custos</th><th class="num">Lucro</th><th class="num">Margem</th></tr>
+    {% for p in best %}{% set sm = summaries[p.id] %}<tr><td><a href="{{ url_for('project', project_id=p.id) }}#custos">{{ p.name }}</a><br><small class="meta">{{ p.client }}</small></td><td class="num">{{ sm.received|brl }}</td><td class="num">{{ sm.spent|brl }}</td><td class="num {% if sm.profit > 0 %}pos{% elif sm.profit < 0 %}neg{% endif %}">{{ sm.profit|brl }}</td><td class="num">{{ (sm.margin|string|replace('.', ',') ~ '%') if sm.margin != null else '—' }}</td></tr>
+    {% else %}<tr><td colspan="5" class="empty">Lance recebimentos e custos para ver o ranking.</td></tr>{% endfor %}</table></div>
+  </section>
+  <section class="panel"><h2>Projetos no prejuízo</h2>
+    <ul class="list">{% for p in worst %}{% set sm = summaries[p.id] %}<li><a href="{{ url_for('project', project_id=p.id) }}#custos">{{ p.client }} · {{ p.name }}</a><span class="num neg">{{ sm.profit|brl }}</span></li>{% else %}<li class="empty">Nenhum projeto no prejuízo.</li>{% endfor %}</ul>
+    <details class="help"><summary>Como o lucro é calculado</summary><p>Lucro = recebido de fato (principal + juros, sem estornos) − custos de criação − manutenção acumulada. Custos por período contam criação pela data e manutenção por mês ativo (anual ÷ 12). Previsto e pendente não entram no lucro. A variação compara com o período anterior de mesmo tamanho. O MRR usa a situação atual dos projetos.</p></details>
+  </section>
+</div>
+
+<p class="section-title">Operação</p>
+<div class="counters">
+  {% for entry in operation_links %}{% set key = entry[0] %}{% set label = entry[1] %}{% set group = entry[2] %}
+  <a href="{{ url_for('dashboard_list', group=group) if group else url_for('projects') }}"><strong class="num">{{ counts[key] }}</strong><span>{{ label }}</span></a>
+  {% endfor %}
+</div>
+<div class="cols">
+  <section class="panel"><h2>Projetos em desenvolvimento</h2>
+    <ul class="list">{% for item in groups['desenvolvimento'][1].slice(0,5) %}<li><a href="{{ item.url }}">{{ item.label }}</a><span class="meta">{{ item.detail }}</span></li>{% else %}<li class="empty">Nenhum projeto em desenvolvimento.</li>{% endfor %}</ul>
+  </section>
+  <section class="panel"><h2>Últimos pagamentos</h2>
+    <ul class="list">{% for pay in payments %}<li><a href="{{ url_for('charge', charge_id=pay.charge_id) }}">{{ pay.client }} · {{ pay.project }} · {{ pay.kind }}</a><span class="meta num">{{ pay.paid_on }} · {{ (pay.principal_cents + pay.interest_cents)|brl }} · {{ pay.method }}</span></li>{% else %}<li class="empty">Nenhum pagamento registrado.</li>{% endfor %}</ul>
+  </section>
+</div>
+
+<p class="section-title">Mês atual</p>
+<div class="counters">
+  <a href="{{ url_for('reports', start=start, end=end) }}"><strong class="num">{{ predicted|brl }}</strong><span>Previsto: vence no mês</span></a>
+  <a href="{{ url_for('reports', start=start, end=end) }}"><strong class="num">{{ received|brl }}</strong><span>Recebido no mês, com juros</span></a>
+  {% for key in ['entradas-pagas','diagnosticos-realizados','mensalidades-atrasadas','proximas'] %}<a href="{{ url_for('dashboard_list', group=key) }}"><strong class="num">{{ groups[key][1]|length }}</strong><span>{{ groups[key][0] }}</span></a>{% endfor %}
+</div>
+
+{% if ns.total %}
+<section id="alertas">
+  <p class="section-title">Todos os alertas · antecedência de {{ advance }} dia(s)</p>
+  {% for key in alert_keys %}{% set items = groups[key][1] %}{% if items|length %}
+  <details class="alert-group {{ (severity[key] or 'info') }}"{% if severity[key] == 'danger' %} open{% endif %}>
+    <summary>{{ groups[key][0] }} <span class="badge {{ severity[key] or '' }}">{{ items|length }}</span></summary>
     <ul class="list">
-    {% for item in items.slice(0,5) %}<li><a href="{{ item.url }}">{{ item.label }}</a><span class="meta">{{ item.detail }}</span></li>
-    {% else %}<li class="empty">Nenhum alerta.</li>{% endfor %}
+    {% for item in items.slice(0,5) %}<li><a href="{{ item.url }}">{{ item.label }}</a><span class="meta">{{ item.detail }}</span></li>{% endfor %}
     </ul>
     {% if items|length > 5 %}<p><a href="{{ url_for('dashboard_list', group=key) }}">Ver todos ({{ items|length }})</a></p>{% endif %}
   </details>
-  {% endfor %}
+  {% endif %}{% endfor %}
+  <details class="help"><summary>Sobre os alertas</summary><p>Alertas internos, sem envio automático. Entregas, renovações e vencimentos usam a antecedência configurada.</p></details>
 </section>
-
-<section data-tab="Operação" id="operacao">
-  <div class="metrics">
-    {% for entry in operation_links %}{% set key = entry[0] %}{% set label = entry[1] %}{% set group = entry[2] %}
-    {% if group %}<a class="panel" href="{{ url_for('dashboard_list', group=group) }}">{% else %}<a class="panel" href="{{ url_for('projects') }}">{% endif %}<span>{{ label }}</span><strong class="num">{{ counts[key] }}</strong></a>
-    {% endfor %}
-  </div>
-  <div class="cols">
-    <section class="panel"><h2>Projetos em desenvolvimento</h2>
-      <ul class="list">{% for item in groups['desenvolvimento'][1].slice(0,5) %}<li><a href="{{ item.url }}">{{ item.label }}</a><span class="meta">{{ item.detail }}</span></li>{% else %}<li class="empty">Nenhum projeto em desenvolvimento.</li>{% endfor %}</ul>
-    </section>
-    <section class="panel"><h2>Últimos pagamentos</h2>
-      <ul class="list">{% for pay in payments %}<li><a href="{{ url_for('charge', charge_id=pay.charge_id) }}">{{ pay.client }} · {{ pay.project }} · {{ pay.kind }}</a><span class="meta num">{{ pay.paid_on }} · {{ (pay.principal_cents + pay.interest_cents)|brl }} · {{ pay.method }}</span></li>{% else %}<li class="empty">Nenhum pagamento registrado.</li>{% endfor %}</ul>
-    </section>
-  </div>
-  <p class="section-title">Mês atual</p>
-  <div class="metrics">
-    <a class="panel" href="{{ url_for('reports', start=start, end=end) }}"><span>Previsto: cobranças que vencem no mês</span><strong class="num">{{ predicted|brl }}</strong></a>
-    <a class="panel" href="{{ url_for('reports', start=start, end=end) }}"><span>Recebido no mês, com juros efetivos</span><strong class="num">{{ received|brl }}</strong></a>
-    {% for key in ['entradas-pagas','diagnosticos-realizados','mensalidades-atrasadas','proximas'] %}<a class="panel" href="{{ url_for('dashboard_list', group=key) }}"><span>{{ groups[key][0] }}</span><strong class="num">{{ groups[key][1]|length }}</strong></a>{% endfor %}
-  </div>
-</section>
-</div>
+{% endif %}
 {% endblock %}
-
