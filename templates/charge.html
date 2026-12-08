@@ -1,38 +1,89 @@
-﻿{% extends 'base.html' %}{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('project', project_id=c.project_id) }}#financeiro">{{ c.project }}</a><span>{{ c.kind|capitalize }} · {{ c.due }}</span>{% endblock %}{% block content %}
+﻿{% extends 'base.html' %}{% from '_icons.html' import icon %}
+{% block crumbs %}<a href="/cobrancas">Cobranças</a>{% if c.client %}<a href="/clientes/{{ c.client_id }}/editar">{{ c.client }}</a>{% endif %}<a href="{{ url_for('project', project_id=c.project_id) }}#financeiro">{{ c.project }}</a><span>{{ c.kind|capitalize }}</span>{% endblock %}
+{% block content %}
+{% set open = not c.cancelled and balance > 0 %}
+{% set late = open and c.due < today %}
+{% set paid = paid_cents if paid_cents is defined else (c.amount_cents - balance) %}
+{% set pct = ((paid / c.amount_cents) * 100)|round if c.amount_cents > 0 else 100 %}
 <div class="heading">
-  <div><p class="eyebrow">{{ c.project }}</p><h1>{{ c.kind|capitalize }}</h1><p class="sub">Vencimento {{ c.due }} · Original {{ c.amount_cents|brl }} · Saldo {{ (0 if c.cancelled else balance)|brl }}</p></div>
-  {% if not c.cancelled and balance > 0 %}<div class="actions"><a class="button ghost" href="{{ url_for('charge_whatsapp', charge_id=c.id) }}">Preparar mensagem de cobrança no WhatsApp</a></div>{% endif %}
+  <div>
+    <p class="eyebrow">Cobrança{% if c.client %} · {{ c.client }}{% endif %}</p>
+    <h1>{{ c.kind|capitalize }} · {{ c.project }}</h1>
+    <p class="sub charge-status">
+      {% if c.cancelled %}<span class="badge">Cancelada</span>
+      {% elif balance <= 0 %}<span class="badge ok">Paga</span>
+      {% elif late %}<span class="badge danger">Atrasada{% if days is defined %} há {{ -days }} dia(s){% endif %}</span>
+      {% else %}<span class="badge info">A vencer{% if days is defined %}{% if days == 0 %} hoje{% else %} em {{ days }} dia(s){% endif %}{% endif %}</span>{% endif %}
+      Vencimento {{ c.due.split('-').reverse().join('/') }}
+    </p>
+  </div>
+  <div class="actions">
+    <a class="button ghost" href="{{ url_for('project', project_id=c.project_id) }}#financeiro">{{ icon('projetos') }} Ver projeto</a>
+    {% if open %}<a class="button" href="{{ url_for('charge_whatsapp', charge_id=c.id) }}">{{ icon('whatsapp') }} Cobrar no WhatsApp</a>{% endif %}
+  </div>
 </div>
-{% if c.cancelled %}<div class="alert warn"><div><p>Cobrança cancelada; histórico preservado.</p></div></div>
-{% elif balance <= 0 %}<div class="alert ok"><div><p>Cobrança quitada.</p></div></div>
-{% elif c.due < today %}<div class="alert danger" role="alert"><div><p><strong>Cobrança vencida</strong> com saldo de {{ balance|brl }}. Juros sugeridos até hoje: {{ suggested_cents|brl }}.</p></div></div>{% endif %}
 
-<div data-tabs>
-{% if not c.cancelled %}
-<section data-tab="Registrar recebimento" id="receber">
-  <section class="panel"><h2>Registrar recebimento</h2>
-    <div class="alert warn"><div><p>Juros simples sugeridos até hoje à taxa padrão de {{ rate }}% ao dia: <strong>{{ suggested_cents|brl }}</strong>.</p></div></div>
-    <details class="help"><summary>Sobre a taxa e os juros</summary><p>A taxa atual é aplicada ao período em aberto; pagamentos anteriores não são alterados. Consulte assessoria jurídica e revise as condições antes de cobrar. A sugestão registrada usa a taxa informada e a data do recebimento; esta tela mostra a taxa padrão até hoje. O valor efetivamente recebido deve ser informado manualmente.</p></details>
-    <form method="post" class="grid"><input type="hidden" name="csrf" value="{{ csrf() }}">{% if balance > 0 %}<label class="check"><input type="checkbox" name="quitar" value="sim"> Marcar saldo de {{ balance|brl }} como pago</label>{% endif %}<label>Principal recebido (R$)<input name="principal" type="number" step="0.01" min="0" required></label><label>Data do recebimento<input type="date" name="paid_on" value="{{ today }}" max="{{ today }}" required></label><label>Forma<select name="method">{% for m in ['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'] %}<option>{{ m }}</option>{% endfor %}</select></label><label>Taxa informada para este recebimento (% ao dia)<input name="interest_rate_pct" type="number" min="0" max="100" step="0.0001" value="{{ rate }}" required></label><label>Juros efetivamente recebidos (R$)<input name="interest" type="number" step="0.01" min="0" value="0"></label><label>Observações<input name="note"></label><label class="check"><input type="checkbox" name="charge_interest"> Cobrar juros</label><button>Registrar pagamento</button></form>
-  </section>
+<section class="panel hero charge-hero">
+  <div class="charge-figures">
+    <div><span>Valor da cobrança</span><strong>{{ c.amount_cents|brl }}</strong></div>
+    <div class="paid"><span>Recebido</span><strong>{{ paid|brl }}</strong></div>
+    <div class="{{ 'late' if late else ('due' if open else 'paid') }}"><span>Saldo</span><strong>{{ (0 if c.cancelled else balance)|brl }}</strong></div>
+    {% if late and suggested_cents > 0 %}<div class="late"><span>Juros sugeridos</span><strong>{{ suggested_cents|brl }}</strong></div>{% endif %}
+  </div>
+  <svg class="ledger-bar" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="{{ pct }}% recebido"><rect class="paid" x="0" y="0" height="12" width="{{ pct }}"></rect><rect class="{{ 'late' if late else 'due' }}" x="{{ pct }}" y="0" height="12" width="{{ 100 - pct }}"></rect></svg>
+  <p class="sub">{{ pct }}% recebido{% if pays|length %} · {{ pays|length }} registro(s){% endif %}</p>
 </section>
+
+{% if c.cancelled %}<div class="alert warn"><div><p>Cobrança cancelada. O histórico continua guardado abaixo.</p></div></div>{% endif %}
+
+<div class="cols wide-first">
+{% if open %}
+<section class="panel" id="receber">
+  <h2>Registrar recebimento</h2>
+  <p class="sub">O valor já vem com o saldo total. Mude se o cliente pagou só uma parte.</p>
+  <form method="post" class="grid"><input type="hidden" name="csrf" value="{{ csrf() }}">
+    <label>Valor recebido (R$)<input name="principal" type="number" step="0.01" min="0.01" max="{{ balance|money_input }}" value="{{ balance|money_input }}" required></label>
+    <label>Data do recebimento<input type="date" name="paid_on" value="{{ today }}" max="{{ today }}" required></label>
+    <label>Forma de pagamento<select name="method">{% for m in ['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'] %}<option>{{ m }}</option>{% endfor %}</select></label>
+    <label>Observações (opcional)<input name="note" placeholder="Ex.: comprovante no WhatsApp"></label>
+    {% if c.kind == 'mensalidade' %}
+    <details class="form-details panel"><summary>Cobrar juros por atraso{% if suggested_cents > 0 %} · sugerido {{ suggested_cents|brl }}{% endif %}</summary>
+      <div class="grid">
+        <label class="check"><input type="checkbox" name="charge_interest"> Cobrar juros neste recebimento</label>
+        <label>Juros recebidos (R$)<input name="interest" type="number" step="0.01" min="0" value="{{ suggested_cents|money_input }}"></label>
+        <label>Taxa (% ao dia)<input name="interest_rate_pct" type="number" min="0" max="100" step="0.0001" value="{{ rate }}" required></label>
+        <p class="sub">Juros simples à taxa padrão de {{ rate }}% ao dia sobre o saldo em aberto. Revise o contrato antes de cobrar.</p>
+      </div>
+    </details>
+    {% else %}<input type="hidden" name="interest_rate_pct" value="{{ rate }}">{% endif %}
+    <button>{{ icon('check') }} Registrar recebimento</button>
+  </form>
+</section>
+{% elif not c.cancelled %}
+<section class="panel"><h2>Cobrança quitada</h2><p class="sub">Não há saldo em aberto. Se algum registro estiver errado, estorne-o no histórico.</p></section>
 {% endif %}
 
-<section data-tab="Histórico" id="historico" data-count="{{ pays|length }}">
-  <section class="panel"><h2>Histórico</h2>
-    <div class="alert info"><div><p>Estornos lógicos indicam registros incorretos; são excluídos retroativamente dos saldos e juros, sem realizar devolução de dinheiro.</p></div></div>
-    <div class="table"><table><tr><th>Data</th><th>Principal</th><th>Juros recebidos</th><th>Forma</th><th>Taxa de cálculo</th><th>Cálculo</th><th>Situação</th></tr>{% for pay in pays %}<tr><td>{{ pay.paid_on }}</td><td>{{ pay.principal_cents|brl }}</td><td>{{ pay.interest_cents|brl }}</td><td>{{ pay.method }}</td><td>{{ (pay.interest_rate_pct ~ "% ao dia") if pay.interest_rate_pct != null else "não registrada" }}</td><td>{% if pay.interest_calculated_on %}Em {{ pay.interest_calculated_on }}, até {{ pay.interest_through_date }}; sugerido {{ pay.interest_suggested_cents|brl }} · {{ "cobrar juros selecionado" if pay.interest_applied else "juros não cobrados" }}{% else %}não registrado{% endif %}</td><td>{% if pay.void_id %}<span class="badge danger">Estornado</span> · {{ pay.void_created_at }} · usuário {{ pay.void_user_id }} · motivo: {{ pay.void_reason }}{% elif g.user.role == 'admin' %}<details class="danger-zone"><summary>Estornar registro</summary><div class="alert warn"><div><p>Correção lógica de registro incorreto, não devolução de dinheiro. O recebimento deixará de contar retroativamente nos saldos, juros e relatórios.</p></div></div><form method="post" action="{{ url_for('void_payment', payment_id=pay.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Motivo<input name="reason" maxlength="2000" required></label><label class="check"><input type="checkbox" name="confirm" value="sim" required> Confirmo o estorno lógico deste registro</label><button>Estornar registro</button></form></details>{% else %}<span class="badge ok">Ativo</span>{% endif %}</td></tr>{% else %}<tr><td colspan="7" class="empty">Nenhum pagamento registrado.</td></tr>{% endfor %}</table></div>
-  </section>
+<section class="panel" id="historico">
+  <h2>Histórico</h2>
+  {% if pays|length %}
+  <ol class="timeline">
+  {% for pay in pays|reverse %}
+    <li{% if pay.void_id %} class="voided"{% endif %}>
+      <div class="timeline-head"><strong>{{ pay.principal_cents|brl }}</strong>{% if pay.interest_cents %}<span class="sub">+ {{ pay.interest_cents|brl }} de juros</span>{% endif %}{% if pay.void_id %}<span class="badge danger">Estornado</span>{% endif %}</div>
+      <p class="sub">{{ pay.paid_on.split('-').reverse().join('/') }} · {{ pay.method }}{% if pay.note %} · {{ pay.note }}{% endif %}</p>
+      {% if pay.void_id %}<p class="sub">Estornado em {{ pay.void_created_at }} · motivo: {{ pay.void_reason }}</p>
+      {% elif g.user.role == 'admin' %}<details class="danger-zone"><summary>Estornar registro</summary><p class="sub">Use só se o registro estiver errado. Não devolve dinheiro: o valor deixa de contar no saldo e nos relatórios.</p><form method="post" action="{{ url_for('void_payment', payment_id=pay.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Motivo<input name="reason" maxlength="2000" required></label><label class="check"><input type="checkbox" name="confirm" value="sim" required> Confirmo o estorno deste registro</label><button class="danger">Estornar registro</button></form></details>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  {% else %}<p class="empty">Nenhum recebimento registrado ainda.</p>{% endif %}
 </section>
+</div>
 
 {% if not c.cancelled and g.user.role == 'admin' and c.project_status == 'cancelado' %}
-<section data-tab="Cancelar cobrança" id="cancelar">
-  <section class="panel danger-zone"><h2>Cancelar cobrança</h2>
-    <div class="alert danger"><div><p>Somente cobranças sem qualquer pagamento registrado podem ser canceladas. Pagamentos estornados exigem tratamento manual.</p></div></div>
-    <form method="post" action="{{ url_for('cancel_charge', charge_id=c.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Motivo<input name="reason" maxlength="2000" required></label><label><input type="checkbox" name="confirm" value="sim" required> Confirmo o cancelamento</label><button>Cancelar cobrança</button></form>
-  </section>
-</section>
+<details class="panel danger-zone" id="cancelar"><summary>Cancelar esta cobrança</summary>
+  <p class="sub">Só é possível cancelar cobranças sem nenhum pagamento registrado. Pagamentos estornados exigem tratamento manual.</p>
+  <form method="post" action="{{ url_for('cancel_charge', charge_id=c.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Motivo<input name="reason" maxlength="2000" required></label><label class="check"><input type="checkbox" name="confirm" value="sim" required> Confirmo o cancelamento</label><button class="danger">Cancelar cobrança</button></form>
+</details>
 {% endif %}
-</div>
 {% endblock %}
-

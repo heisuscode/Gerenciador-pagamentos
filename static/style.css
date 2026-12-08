@@ -517,3 +517,24 @@ aside nav>a:first-child{margin-top:4px}
 .charge-search{margin:16px 0}
 .chip-count{margin-left:6px;font:500 11px var(--mono);opacity:.7}
 tfoot td{font-weight:550;color:var(--ink);background:rgba(186,214,247,.035);box-shadow:none}
+
+/* ===== Página da cobrança ===== */
+.charge-status{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.charge-hero{margin-bottom:18px}
+.charge-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:18px;margin-bottom:18px}
+.charge-figures div{display:grid;gap:6px}
+.charge-figures span{font:500 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3)}
+.charge-figures strong{font:500 26px/1.1 var(--display);letter-spacing:-.02em;color:var(--ink);font-variant-numeric:tabular-nums}
+.charge-figures .paid strong{color:var(--paid)}
+.charge-figures .due strong{color:var(--due)}
+.charge-figures .late strong{color:var(--late)}
+.charge-hero .sub{margin:10px 0 0}
+.timeline{list-style:none;margin:0;padding:0 0 0 18px;border-left:1px solid var(--rim)}
+.timeline li{position:relative;padding:0 0 18px 10px}
+.timeline li::before{content:"";position:absolute;left:-24px;top:6px;width:11px;height:11px;border-radius:50%;background:var(--paid);box-shadow:0 0 0 4px var(--paid-wash)}
+.timeline li.voided::before{background:var(--late);box-shadow:0 0 0 4px var(--late-wash)}
+.timeline li.voided .timeline-head strong{text-decoration:line-through;color:var(--ink-3)}
+.timeline-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.timeline-head strong{font:500 18px var(--display);font-variant-numeric:tabular-nums}
+.timeline .sub{margin:4px 0 0}
+.timeline details{margin:10px 0 0}
