@@ -26,7 +26,11 @@ export async function getConfiguredApp(env=process.env){
   }
   const {url,authToken,isLocal}=resolveDbConfig(env);
   const db=openRemoteDatabase({url,authToken});
-  await initializeRemoteDatabase(db);
+  await initializeRemoteDatabase(db).catch(err=>{
+    // Só o endereço, nunca o token: diz qual banco a função tentou abrir.
+    console.error('Falha ao abrir o banco:',url.startsWith('libsql://')?JSON.stringify(url):'endereço fora do formato libsql://');
+    throw err;
+  });
   const secure=env.VERCEL==='1'||env.NODE_ENV==='production'||env.COOKIE_SECURE==='1';
   const signedStorageAllowed=env.SIGNED_STORAGE_ALLOWED==='1'||env.SIGNED_STORAGE_ALLOWED==='true'||isLocal;
   return {app:createRemoteApp({db,secret,secure,signedStorageAllowed}),db,isLocal};
