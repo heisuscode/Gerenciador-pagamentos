@@ -7,7 +7,9 @@ import {createRemoteApp} from './remote_server.js';
 const here=fileURLToPath(new URL('.',import.meta.url));
 
 export function resolveDbConfig(env=process.env){
-  const rawUrl=env.TURSO_DATABASE_URL||env.LIBSQL_URL||env.DATABASE_URL||'';
+  // HEISUS_DB_URL vem primeiro: a integração Turso da Vercel reescreve TURSO_DATABASE_URL a cada deploy,
+  // apontando para um banco novo e deixando os dados do anterior para trás.
+  const rawUrl=env.HEISUS_DB_URL||env.TURSO_DATABASE_URL||env.LIBSQL_URL||env.DATABASE_URL||'';
   const authToken=env.TURSO_AUTH_TOKEN||env.TURSO_DATABASE_TURSO_AUTH_TOKEN||env.LIBSQL_AUTH_TOKEN||'';
   if(rawUrl){
     return {url:rawUrl,authToken:authToken||undefined,isLocal:rawUrl.startsWith('file:')};
