@@ -10,7 +10,7 @@ import {remoteFinancialReport,remoteOperationalReport,remoteReportOptions,remote
 import {reportFilters,csvEncode,financialRows,operationalCsvRows} from './reports.js';
 import {financialPdf,operationalPdf} from './report_pdf.js';
 import {remoteDashboardView,remoteDashboardData} from './remote_dashboard.js';
-import {getRemoteCharge,recordRemotePayment,voidRemotePayment,cancelRemoteCharge,remoteChargeWhatsapp} from './remote_charges.js';
+import {getRemoteCharge,recordRemotePayment,voidRemotePayment,cancelRemoteCharge,remoteChargeWhatsapp,listRemoteCharges} from './remote_charges.js';
 import {deliverRemoteProject,addRemoteCost,editRemoteCost,deleteRemoteCost,updateRemoteStage,remoteStageHistory,setRemoteStageStatus} from './remote_project_actions.js';
 import {listRemoteProjects,createRemoteProject,remoteProjectDetails} from './remote_projects.js';
 import {monthlyCents} from './finance.js';
@@ -51,7 +51,7 @@ export function createRemoteApp({db,secret,secure=false,signedStorageAllowed=fal
  app.post('/etapas/:id',async(req,res,next)=>{try{const d=new Date(),today=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`,id=await updateRemoteStage(db,idFor(req),req.body,req.user.id,today);res.redirect(`/projetos/${id}`);}catch(e){next(e);}});
  app.get('/etapas/:id/historico',async(req,res,next)=>{try{await renderPage(req,res,'stage_history.html',await remoteStageHistory(db,idFor(req)));}catch(e){next(e);}});
  function localToday(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
- app.get('/cobrancas/:id',async(req,res,next)=>{try{await renderPage(req,res,'charge.html',await getRemoteCharge(db,idFor(req),localToday()));}catch(e){next(e);}});
+ app.get('/cobrancas',async(req,res,next)=>{try{const q=req.query;await renderPage(req,res,'charges.html',await listRemoteCharges(db,{tab:String(q.aba||'aberto'),q:String(q.q||''),client:String(q.cliente||'')},localToday()));}catch(e){next(e);}});app.get('/cobrancas/:id',async(req,res,next)=>{try{await renderPage(req,res,'charge.html',await getRemoteCharge(db,idFor(req),localToday()));}catch(e){next(e);}});
  app.post('/cobrancas/:id',async(req,res,next)=>{try{const id=idFor(req);await recordRemotePayment(db,id,req.body,localToday());res.redirect(`/cobrancas/${id}`);}catch(e){next(e);}});
  app.post('/cobrancas/:id/cancelar',admin,async(req,res,next)=>{try{const id=idFor(req);await cancelRemoteCharge(db,id,req.body,req.user.id,req.session.session_version);res.redirect(`/cobrancas/${id}`);}catch(e){next(e);}});
  app.post('/pagamentos/:id/estornar',admin,async(req,res,next)=>{try{const id=await voidRemotePayment(db,idFor(req),req.body,req.user.id,req.session.session_version);res.redirect(`/cobrancas/${id}`);}catch(e){next(e);}});

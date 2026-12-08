@@ -1,0 +1,30 @@
+{% extends 'base.html' %}{% from '_icons.html' import icon %}{% block content %}
+{% set tabs = [['aberto','Em aberto'],['atrasadas','Atrasadas'],['semana','Vencem em 7 dias'],['pagas','Pagas'],['canceladas','Canceladas'],['todas','Todas']] %}
+{% set label = {'atrasada':['danger','Atrasada'],'semana':['warn','Vence em breve'],'aberta':['info','A vencer'],'paga':['ok','Paga'],'cancelada':['','Cancelada']} %}
+<div class="heading">
+  <div><p class="eyebrow">Financeiro</p><h1>Cobranças</h1><p class="sub">Tudo o que você tem a receber, por cliente e projeto. Clique em uma linha para abrir.</p></div>
+  <div class="actions"><a class="button ghost" href="/exportar.csv">{{ icon('exportar') }} Exportar CSV</a><a class="button" href="/projetos#novo">{{ icon('mais') }} Novo projeto com cobrança</a></div>
+</div>
+
+<div class="charge-summary">
+  <a class="charge-stat late" href="/cobrancas?aba=atrasadas"><span>Atrasadas</span><strong>{{ counts.atrasadas }}</strong></a>
+  <a class="charge-stat due" href="/cobrancas?aba=semana"><span>Vencem em 7 dias</span><strong>{{ counts.semana }}</strong></a>
+  <a class="charge-stat" href="/cobrancas?aba=aberto"><span>Em aberto</span><strong>{{ counts.aberto }}</strong></a>
+  <a class="charge-stat paid" href="/cobrancas?aba=pagas"><span>Pagas</span><strong>{{ counts.pagas }}</strong></a>
+</div>
+
+<section class="panel">
+  <nav class="chips" aria-label="Situação das cobranças">{% for k, t in tabs %}<a class="chip{% if tab == k %} active{% endif %}" href="/cobrancas?aba={{ k }}{% if client %}&amp;cliente={{ client }}{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}"{% if tab == k %} aria-current="true"{% endif %}>{{ t }} <span class="chip-count">{{ counts[k] }}</span></a>{% endfor %}</nav>
+  <form method="get" class="inline charge-search"><input type="hidden" name="aba" value="{{ tab }}">{% if client %}<input type="hidden" name="cliente" value="{{ client }}">{% endif %}<label>Pesquisar<input name="q" value="{{ q }}" placeholder="Cliente, projeto ou tipo"></label><button>{{ icon('busca') }} Buscar</button>{% if q or client %}<a class="button ghost" href="/cobrancas?aba={{ tab }}">Limpar filtro</a>{% endif %}</form>
+  {% if client and items.length %}<p class="sub">Mostrando só as cobranças de <strong>{{ items[0].client }}</strong>.</p>{% endif %}
+  <div class="table"><table class="sortable"><thead><tr><th>Vencimento</th><th>Cliente</th><th>Projeto</th><th>Tipo</th><th class="num">Valor</th><th class="num">Saldo</th><th>Situação</th><th></th></tr></thead><tbody>
+  {% for c in items %}<tr data-href="/cobrancas/{{ c.id }}">
+    <td data-sort="{{ c.due }}"><a href="/cobrancas/{{ c.id }}">{{ c.due.split('-').reverse().join('/') }}</a></td>
+    <td>{{ c.client }}</td><td>{{ c.project }}</td><td>{{ c.kind|capitalize }}</td>
+    <td class="num">{{ c.amount_cents|brl }}</td><td class="num"><strong>{{ c.balance|brl }}</strong></td>
+    <td><span class="badge {{ label[c.status][0] }}">{{ label[c.status][1] }}</span></td>
+    <td><div class="row-tools">{% if c.balance > 0 %}<a class="button ghost small" href="/cobrancas/{{ c.id }}/whatsapp">{{ icon('whatsapp') }} Cobrar</a><a class="button small" href="/cobrancas/{{ c.id }}#receber">{{ icon('check') }} Receber</a>{% else %}<a class="button ghost small" href="/cobrancas/{{ c.id }}">Abrir</a>{% endif %}</div></td>
+  </tr>{% else %}<tr><td colspan="8" class="empty">Nenhuma cobrança nesta lista.</td></tr>{% endfor %}
+  </tbody>{% if items.length %}<tfoot><tr><td colspan="4">{{ items.length }} cobrança(s)</td><td class="num">{{ total_amount|brl }}</td><td class="num"><strong>{{ total_balance|brl }}</strong></td><td colspan="2"></td></tr></tfoot>{% endif %}</table></div>
+</section>
+{% endblock %}

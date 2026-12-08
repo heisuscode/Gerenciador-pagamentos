@@ -9,3 +9,27 @@ export async function recordRemotePayment(db,id,form,today){return withTransacti
 export async function voidRemotePayment(db,id,form,userId,version){const reason=confirmation(form);return withTransaction(db,async tx=>{await requireAdmin(tx,userId,version);const payment=await get(tx,'SELECT * FROM payments WHERE id=?',id);if((await rows(tx,'SELECT 1 FROM payment_voids WHERE payment_id=?',[id])).length)fail('Recebimento já estornado',409);await tx.execute({sql:'INSERT INTO payment_voids(payment_id,reason,user_id) VALUES (?,?,?)',args:[id,reason,userId]});await audit(tx,'recebimento estornado',{pagamento_id:id,cobranca_id:payment.charge_id,usuario_id:userId,motivo:reason});return payment.charge_id;});}
 export async function cancelRemoteCharge(db,id,form,userId,version){const reason=confirmation(form);return withTransaction(db,async tx=>{await requireAdmin(tx,userId,version);const c=await get(tx,'SELECT c.*,p.status project_status FROM charges c JOIN projects p ON p.id=c.project_id WHERE c.id=?',id);if(c.project_status!=='cancelado'||c.cancelled||c.amount_cents<=0)fail('Cobrança não elegível para cancelamento',409);if((await rows(tx,'SELECT 1 FROM payments WHERE charge_id=?',[id])).length)fail('Há pagamento registrado; tratamento manual necessário',409);await tx.execute({sql:'UPDATE charges SET cancelled=1 WHERE id=?',args:[id]});await audit(tx,'cobrança cancelada',{cobranca_id:id,usuario_id:userId,motivo:reason});});}
 export async function remoteChargeWhatsapp(db,id){const c=await get(db,'SELECT c.*,p.name project,cl.id client_id,cl.name client,cl.whatsapp,cl.phone,c.amount_cents-coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) balance FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id WHERE c.id=?',id);if(c.cancelled||c.balance<=0)fail('Cobrança sem saldo em aberto',409);const money='R$ '+(c.balance/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});return {c,number:c.whatsapp||c.phone||'',message:`Olá, ${c.client}! Referente ao projeto ${c.project}, cobrança ${c.kind}, vencimento ${c.due}, saldo principal em aberto: ${money}.`,link:null};}
+
+// Lista de cobranças para a página /cobrancas: situação calculada, filtro por aba e busca por cliente/projeto.
+const CHARGE_TABS=['aberto','atrasadas','semana','pagas','canceladas','todas'];
+const fold=s=>String(s??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+export function chargeStatus(c,today,week){
+  if(c.cancelled)return 'cancelada';
+  if(c.amount_cents-c.paid<=0)return 'paga';
+  if(c.due<today)return 'atrasada';
+  return c.due<=week?'semana':'aberta';
+}
+export function filterCharges(all,{tab='aberto',q='',client=''}={},today){
+  const d=new Date(today+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+7);const week=d.toISOString().slice(0,10);
+  const list=all.map(c=>({...c,balance:c.cancelled?0:Math.max(c.amount_cents-c.paid,0),status:chargeStatus(c,today,week)}));
+  const inTab={aberto:c=>['atrasada','semana','aberta'].includes(c.status),atrasadas:c=>c.status==='atrasada',semana:c=>c.status==='semana',pagas:c=>c.status==='paga',canceladas:c=>c.status==='cancelada',todas:()=>true};
+  const counts=Object.fromEntries(CHARGE_TABS.map(t=>[t,list.filter(inTab[t]).length]));
+  const tabKey=CHARGE_TABS.includes(tab)?tab:'aberto',needle=fold(q).trim();
+  const items=list.filter(inTab[tabKey]).filter(c=>!client||String(c.client_id)===String(client)).filter(c=>!needle||fold(`${c.client} ${c.project} ${c.kind}`).includes(needle));
+  items.sort((a,b)=>tabKey==='pagas'||tabKey==='todas'?b.due.localeCompare(a.due):a.due.localeCompare(b.due));
+  return {tab:tabKey,q,client,counts,items,total_balance:items.reduce((s,c)=>s+c.balance,0),total_amount:items.reduce((s,c)=>s+c.amount_cents,0)};
+}
+export async function listRemoteCharges(db,filters,today){
+  const all=await rows(db,'SELECT c.id,c.kind,c.due,c.amount_cents,c.cancelled,p.id project_id,p.name project,cl.id client_id,cl.name client,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c JOIN projects p ON p.id=c.project_id JOIN clients cl ON cl.id=p.client_id');
+  return filterCharges(all.map(c=>({...c,amount_cents:Number(c.amount_cents),paid:Number(c.paid),cancelled:Number(c.cancelled)})),filters,today);
+}

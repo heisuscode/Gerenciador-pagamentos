@@ -160,6 +160,7 @@ document.addEventListener('keydown', e => {
 document.querySelectorAll('table.sortable').forEach(table => {
   const head = table.tHead ? table.tHead.rows[0] : table.rows[0];
   [...head.cells].forEach((th, col) => {
+    if (!th.textContent.trim()) return;
     th.dataset.sort = '';
     th.tabIndex = 0;
     const sort = () => {
@@ -169,7 +170,7 @@ document.querySelectorAll('table.sortable').forEach(table => {
       const body = table.tBodies[0];
       const rows = [...body.rows].filter(r => r !== head && r.cells.length === head.cells.length);
       const val = r => {
-        const t = r.cells[col].textContent.trim();
+        const t = r.cells[col].dataset.sort || r.cells[col].textContent.trim();
         const n = t.replace(/[R$\s.]/g, '').replace(',', '.');
         return /^-?\d+(\.\d+)?%?$/.test(n) ? parseFloat(n) : t.toLowerCase();
       };
@@ -209,4 +210,11 @@ document.querySelectorAll('[data-filter-list]').forEach(input => {
     const empty = list.querySelector('[data-filter-empty]');
     if (empty) empty.hidden = shown > 0;
   });
+});
+
+// Linha clicável: <tr data-href> abre o registro; links e botões internos mantêm o próprio destino.
+document.addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-href]');
+  if (!tr || e.target.closest('a,button,input,select,label,summary')) return;
+  if (e.ctrlKey || e.metaKey) window.open(tr.dataset.href); else location.href = tr.dataset.href;
 });

@@ -320,6 +320,7 @@ label:has(>input[type=checkbox]){display:flex;align-items:center;gap:10px;font-w
 .form-details .grid{margin-top:12px}
 .payment-part{grid-column:1/-1;min-width:0;border:0;box-shadow:var(--glass-ring);background:var(--glass);border-radius:var(--r);padding:18px}
 .payment-part legend{padding:0 8px;font:500 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--indigo-text);float:left;width:100%;margin-bottom:14px}
+.payment-part>.grid{clear:both}
 
 /* Botões: pílula índigo com brilho, como no site */
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--indigo);border:0;border-radius:var(--pill);color:#fff;font:500 14px var(--sans);padding:10px 18px;min-height:40px;text-decoration:none;cursor:pointer;text-align:center;box-shadow:var(--glow);transition:background .15s,box-shadow .15s,transform .12s var(--ease)}
@@ -349,9 +350,11 @@ td:first-child>a{font-weight:550;color:var(--ink);text-decoration:none}
 td:first-child>a:hover{color:var(--link)}
 td.num,th.num{text-align:right}
 td details{white-space:normal;min-width:260px}
-.table th:first-child,.table td:first-child{position:sticky;left:0;z-index:1;background:#080b16}
-.table th:first-child{z-index:2;background:#0b0e1a}
-.table tr:hover td:first-child{background:#0c1020}
+tr[data-href]{cursor:pointer}
+tr[data-href]:hover td:first-child>a{color:var(--link)}
+td.go{width:1%;text-align:right;color:var(--ink-4)}
+tr[data-href]:hover td.go{color:var(--indigo-text)}
+.row-tools{display:flex;gap:8px;justify-content:flex-end;align-items:center}
 th[data-sort]{cursor:pointer;user-select:none}
 th[data-sort]:hover{color:var(--ink)}
 th[data-sort]::after{content:" ↕";color:var(--ink-4)}
@@ -502,3 +505,15 @@ progress::-moz-progress-bar{background:var(--indigo);border-radius:6px}
 aside nav>a:first-child{margin-top:4px}
 .user-card .icon-btn{width:32px;height:32px;min-height:32px}
 @media(max-width:600px){.row-actions{width:100%}.row-actions .button{flex:1}}
+
+/* ===== Cobranças ===== */
+.charge-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.charge-stat{display:flex;flex-direction:column;gap:6px;padding:16px 18px;border-radius:var(--r);background:var(--glass);box-shadow:var(--glass-ring);text-decoration:none;color:var(--ink-2);font-size:13px;transition:box-shadow .15s}
+.charge-stat strong{font:500 28px/1.1 var(--display);color:var(--ink);font-variant-numeric:tabular-nums}
+.charge-stat:hover{box-shadow:inset 0 0 0 1px var(--indigo-rim)}
+.charge-stat.late strong{color:var(--late)}
+.charge-stat.due strong{color:var(--due)}
+.charge-stat.paid strong{color:var(--paid)}
+.charge-search{margin:16px 0}
+.chip-count{margin-left:6px;font:500 11px var(--mono);opacity:.7}
+tfoot td{font-weight:550;color:var(--ink);background:rgba(186,214,247,.035);box-shadow:none}

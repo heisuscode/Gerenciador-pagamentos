@@ -7,7 +7,7 @@
 
 <div class="heading">
   <div><p class="eyebrow">Painel</p><h1>Visão geral</h1><p class="sub">{{ periods[period] }} · {{ p_start }} a {{ p_end }} · comparado a {{ prev_label }}</p></div>
-  <div class="actions"><a class="button ghost" href="{{ url_for('reports') }}">{{ icon('relatorios') }} Relatórios</a><a class="button" href="{{ url_for('dashboard_list', group='pendentes') }}">{{ icon('receber') }} Registrar recebimento</a></div>
+  <div class="actions"><a class="button ghost" href="{{ url_for('reports') }}">{{ icon('relatorios') }} Relatórios</a><a class="button ghost" href="/cobrancas">{{ icon('dinheiro') }} Ver cobranças</a><a class="button" href="/cobrancas?aba=atrasadas">{{ icon('receber') }} Registrar recebimento</a></div>
 </div>
 
 <div class="period-bar" aria-label="Período">
@@ -39,7 +39,7 @@
       </svg>
       <div class="ledger-legend">
         <a class="paid" href="{{ k0.url }}"><span>Recebido</span><strong>{{ got|brl }}</strong></a>
-        <a class="due" href="{{ url_for('dashboard_list', group='pendentes') }}"><span>A vencer</span><strong>{{ due|brl }}</strong></a>
+        <a class="due" href="/cobrancas?aba=aberto"><span>A vencer</span><strong>{{ due|brl }}</strong></a>
         <a class="late" href="{{ url_for('dashboard_list', group='atrasadas') }}"><span>Atrasado</span><strong>{{ late|brl }}</strong></a>
       </div>
     </div>

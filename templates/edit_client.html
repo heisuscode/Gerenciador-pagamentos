@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% from '_icons.html' import icon %}{% block crumbs %}<a href="/clientes">Clientes</a><span>{{ client.name }}</span>{% endblock %}{% block content %}
 <div class="heading">
   <div><p class="eyebrow">Ficha do cliente</p><h1>{{ client.name }}</h1><p class="sub">Cadastro: {{ client.created_at }} · Situação: <span class="badge {{ 'ok' if client.active else '' }}">{{ 'Ativo' if client.active else 'Arquivado' }}</span></p></div>
-  <div class="actions"><a class="button ghost" href="{{ url_for('client_whatsapp', client_id=client.id) }}">{{ icon('whatsapp') }} WhatsApp</a><a class="button ghost" href="{{ url_for('diagnostics') }}?cliente={{ client.id }}#novo">{{ icon('diagnosticos') }} Novo diagnóstico</a><a class="button" href="{{ url_for('projects') }}?cliente={{ client.id }}#novo">{{ icon('mais') }} Novo projeto</a></div>
+  <div class="actions"><a class="button ghost" href="{{ url_for('client_whatsapp', client_id=client.id) }}">{{ icon('whatsapp') }} WhatsApp</a><a class="button ghost" href="/cobrancas?aba=todas&amp;cliente={{ client.id }}">{{ icon('dinheiro') }} Cobranças</a><a class="button ghost" href="{{ url_for('diagnostics') }}?cliente={{ client.id }}#novo">{{ icon('diagnosticos') }} Novo diagnóstico</a><a class="button" href="{{ url_for('projects') }}?cliente={{ client.id }}#novo">{{ icon('mais') }} Novo projeto</a></div>
 </div>
 <div data-tabs>
 <section data-tab="Dados" id="dados">

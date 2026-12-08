@@ -27,7 +27,7 @@
   </div>
   <nav id="main-navigation" aria-label="Principal">
     {{ nav('/', 'Início', 'painel') }}
-    {{ nav(url_for('dashboard_list', group='pendentes'), 'Cobranças', 'receber', ['/painel', '/cobrancas', '/pagamentos'], nav_counts.atrasadas, true) }}
+    {{ nav('/cobrancas', 'Cobranças', 'receber', ['/painel', '/cobrancas', '/pagamentos'], nav_counts.atrasadas, true) }}
     {{ nav('/clientes', 'Clientes', 'clientes', ['/clientes']) }}
     {{ nav('/projetos', 'Projetos', 'projetos', ['/projetos', '/etapas', '/contratos', '/custos', '/cancelamentos']) }}
     {{ nav('/diagnosticos', 'Diagnósticos', 'diagnosticos', ['/diagnosticos'], nav_counts.diagnosticos) }}
@@ -50,7 +50,7 @@
     <form class="search" method="get" action="{{ url_for('search') }}" role="search">{{ icon('busca') }}<input id="busca" name="q" placeholder="Buscar cliente, projeto, cobrança…" aria-label="Buscar" value="{{ request.args.get('q', '') if path == '/buscar' else '' }}"><kbd>Ctrl K</kbd></form>
     <details class="new-menu"><summary class="button">{{ icon('mais') }}<span>Novo</span></summary>
       <div class="menu">
-        <a href="{{ url_for('dashboard_list', group='pendentes') }}">{{ icon('receber') }} Registrar recebimento</a>
+        <a href="/cobrancas">{{ icon('receber') }} Registrar recebimento</a>
         <a href="{{ url_for('clients') }}#novo">{{ icon('clientes') }} Novo cliente</a>
         <a href="{{ url_for('projects') }}#novo">{{ icon('projetos') }} Novo projeto</a>
         <a href="{{ url_for('diagnostics') }}#novo">{{ icon('diagnosticos') }} Novo diagnóstico</a>
