@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% from '_icons.html' import icon %}{% block crumbs %}<a href="/clientes">Clientes</a><span>{{ client.name }}</span>{% endblock %}{% block content %}
+{% extends 'base.html' %}{% from '_drop.html' import drop %}{% from '_icons.html' import icon %}{% block crumbs %}<a href="/clientes">Clientes</a><span>{{ client.name }}</span>{% endblock %}{% block content %}
 <div class="heading">
   <div><p class="eyebrow">Ficha do cliente</p><h1>{{ client.name }}</h1><p class="sub">Cadastro: {{ client.created_at }} · Situação: <span class="badge {{ 'ok' if client.active else '' }}">{{ 'Ativo' if client.active else 'Arquivado' }}</span></p></div>
   <div class="actions"><a class="button ghost" href="{{ url_for('client_whatsapp', client_id=client.id) }}">{{ icon('whatsapp') }} WhatsApp</a><a class="button ghost" href="/cobrancas?aba=todas&amp;cliente={{ client.id }}">{{ icon('dinheiro') }} Cobranças</a><a class="button ghost" href="{{ url_for('diagnostics') }}?cliente={{ client.id }}#novo">{{ icon('diagnosticos') }} Novo diagnóstico</a><a class="button" href="{{ url_for('projects') }}?cliente={{ client.id }}#novo">{{ icon('mais') }} Novo projeto</a></div>
@@ -24,8 +24,8 @@
   <section class="panel"><h2>Contratos</h2><ul class="list">{% for c in contracts %}<li><a href="{{ url_for('contract_detail', contract_id=c.id) }}">{{ c.project }} · versão {{ c.version }}</a><span class="badge">{{ c.status }}</span></li>{% else %}<li class="empty">Nenhum contrato.</li>{% endfor %}</ul></section>
 </section>
 {% if files is defined %}<section data-tab="Documentos" id="documentos" data-count="{{ files|length + invoices|length }}">
-  <section class="panel"><h2>Documentos e comprovantes</h2><ul class="list">{% set list = files %}{% include '_files.html' %}</ul>
-    <form method="post" enctype="multipart/form-data" action="/clientes/{{ client.id }}/arquivos"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Novo documento: PDF, JPG ou PNG (até 4 MB)<input type="file" name="pdf" accept="application/pdf,image/jpeg,image/png" required></label><button>Anexar documento</button></form>
+  <section class="panel"><h2>Documentos e comprovantes</h2>{% if files|length %}<ul class="list">{% set list = files %}{% include '_files.html' %}</ul>{% endif %}
+    <form method="post" enctype="multipart/form-data" action="/clientes/{{ client.id }}/arquivos"><input type="hidden" name="csrf" value="{{ csrf() }}">{{ drop('application/pdf,image/jpeg,image/png', 'Arraste um documento ou clique para escolher', 'PDF, JPG ou PNG, até 4 MB') }}<button class="attach">Anexar documento</button></form>
   </section>
   <section class="panel"><h2>Notas fiscais</h2><ul class="list">{% for i in invoices %}<li><a href="/cobrancas/{{ i.charge_id }}/nota.pdf">{{ i.project }} · vencimento {{ i.due.split('-').reverse().join('/') }}</a><span class="meta">enviada em {{ i.uploaded_at }}</span></li>{% else %}<li class="empty">Nenhuma nota. Anexe na página de cada cobrança.</li>{% endfor %}</ul></section>
 </section>{% endif %}

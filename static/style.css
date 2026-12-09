@@ -546,3 +546,17 @@ tfoot td{font-weight:550;color:var(--ink);background:rgba(186,214,247,.035);box-
 .wa-code{font:400 12.5px/1.7 var(--mono);word-break:break-all}
 .wa-warn{color:var(--ink);padding:10px 12px;border-radius:10px;background:var(--due-wash);box-shadow:inset 0 0 0 1px var(--due-rim)}
 .wa-warn[hidden]{display:none}
+
+.drop{position:relative;display:grid;gap:5px;justify-items:center;text-align:center;padding:26px 16px;border-radius:var(--r);border:1.5px dashed var(--rim-strong);cursor:pointer}
+.drop b{color:var(--ink);font-size:14.5px;word-break:break-word}
+.drop span{color:var(--ink-3);font-weight:400}
+.drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.drop:hover,.drop:focus-within{border-color:var(--indigo);background:var(--glass-2)}
+.drop:focus-within{box-shadow:var(--ring)}
+.drop.filled{border-style:solid;border-color:var(--indigo)}
+button.attach{justify-self:start}
+h3.step{font-size:14px;margin:18px 0 8px}
+.list li.file>div{display:grid;flex:1;gap:2px}
+.copy-list li>.meta{width:110px}
+.copy-list li>strong{flex:1;min-width:140px;font-weight:500;word-break:break-word}
+.hash{word-break:break-all}

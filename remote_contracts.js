@@ -41,7 +41,7 @@ export async function generateRemoteContractPdf(db,id){
 export async function registerRemoteSignedPdf(db,id,form,file,userId,today,storageAllowed=false){
  if(form.confirm!=='sim')fail('Confirme a assinatura informada');const signed=dateValue(String(form.signed_on ?? ''));if(!signed || signed>today)fail('Data futura inválida');
  if(!file || !String(file.originalname || '').toLowerCase().endsWith('.pdf') || file.mimetype!=='application/pdf' || !Buffer.isBuffer(file.buffer))fail('Informe um PDF');
- const data=file.buffer;if(data.length>1048576)fail('Arquivo muito grande',413);if(!data.subarray(0,5).equals(Buffer.from('%PDF-')) || !data.subarray(-1024).includes(Buffer.from('%%EOF')))fail('PDF inválido');
+ const data=file.buffer;if(data.length>4*1048576)fail('Arquivo muito grande',413);if(!data.subarray(0,5).equals(Buffer.from('%PDF-')) || !data.subarray(-1024).includes(Buffer.from('%%EOF')))fail('PDF inválido');
  try{const doc=await PDFDocument.load(data,{throwOnInvalidObject:true});if(doc.isEncrypted || doc.getPageCount()<1 || doc.getPageCount()>200)fail('PDF inválido ou protegido');}catch{fail('PDF inválido ou protegido');}
  if(!storageAllowed)fail('Configure o banco em armazenamento privado',503);
  const digest=createHash('sha256').update(data).digest('hex');

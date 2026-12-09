@@ -240,8 +240,14 @@ document.querySelectorAll('[data-wa-form]').forEach(form=>{
   update();
 });
 
-document.querySelectorAll('[data-copy]').forEach(button=>button.addEventListener('click',async()=>{
+document.querySelectorAll('[data-copy],[data-copy-text]').forEach(button=>button.addEventListener('click',async()=>{
   const field=document.getElementById(button.dataset.copy);
-  try { await navigator.clipboard.writeText(field.value); button.textContent='Código copiado'; }
-  catch { field.select(); button.textContent='Selecionado: aperte Ctrl+C'; }
+  try { await navigator.clipboard.writeText(button.dataset.copyText ?? field.value); button.textContent='Copiado'; }
+  catch { field?.select(); button.textContent=field?'Selecionado: aperte Ctrl+C':'Não copiou'; }
 }));
+
+// Área de envio: mostra o nome do arquivo escolhido.
+document.querySelectorAll('.drop input').forEach(input=>{
+  const title=input.parentElement.querySelector('[data-drop-name]'), original=title.textContent;
+  input.addEventListener('change',()=>{ title.textContent=input.files[0]?.name || original; input.parentElement.classList.toggle('filled',input.files.length>0); });
+});

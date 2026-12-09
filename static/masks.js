@@ -114,7 +114,7 @@ function validateMoney(input) {
 }
 
 function setupDecimal(input) {
-  if (input.dataset.maskReady === '1') return;
+  if (input.dataset.maskReady === '1' || input.type === 'hidden') return;
   input.dataset.maskReady = '1';
   const step = String(input.getAttribute('step') || '1');
   const decimals = (step.split('.')[1] || '').length;

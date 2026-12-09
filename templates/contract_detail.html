@@ -1,17 +1,37 @@
-﻿{% extends 'base.html' %}{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('project', project_id=c.project_id) }}#contratos">{{ c.project }}</a><span>Contrato v{{ c.version }}</span>{% endblock %}{% block content %}
+﻿{% extends 'base.html' %}{% from '_drop.html' import drop %}{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('project', project_id=c.project_id) }}#contratos">{{ c.project }}</a><span>Contrato v{{ c.version }}</span>{% endblock %}{% block content %}
 <div class="heading">
   <div><p class="eyebrow">Contrato · {{ c.project }}</p><h1>Contrato · {{ c.project }} · versão {{ c.version }}</h1><p class="sub">Situação: <span class="badge {% if c.signed_on %}ok{% elif c.status == 'cancelado' %}danger{% else %}warn{% endif %}">{{ c.status }}</span> · Gerado: {{ c.generated_on or 'não informado' }} · Enviado: {{ c.sent_on or 'não informado' }} · Assinatura informada: {{ c.signed_on or 'não informada' }}</p></div>
   <div class="actions"><a class="button ghost" href="{{ url_for('project', project_id=c.project_id) }}">Voltar ao projeto</a><a class="button ghost" href="{{ url_for('contract', project_id=c.project_id, copiar=c.id) }}">Criar nova versão a partir desta</a><a class="button" href="{{ url_for('contract_pdf', contract_id=c.id) }}">Baixar PDF</a></div>
 </div>
-{% if not c.signed_on and c.status != 'cancelado' %}<div class="alert warn"><div><p><strong>Este PDF ainda não está assinado.</strong> Ele só vale como assinado depois que as duas partes assinarem:</p><ol><li>Baixe o PDF.</li><li>Entre em <a href="https://assinador.iti.br" rel="noopener noreferrer" target="_blank">assinador.iti.br</a> com sua conta GOV.BR (prata ou ouro), envie o arquivo e assine.</li><li>Mande o arquivo assinado ao cliente, que assina <em>esse mesmo arquivo</em> no mesmo site.</li><li>Confira o arquivo final em <a href="https://validar.iti.gov.br/" rel="noopener noreferrer" target="_blank">validar.iti.gov.br</a>.</li></ol></div></div>{% endif %}
-{% if c.signed_on %}<div class="alert ok"><div><p><a href="{{ url_for('download_signed_contract', contract_id=c.id) }}">Baixar PDF assinado</a> · SHA-256: {{ c.signed_sha256 }}</p><p>Assinatura informada manualmente; o envio não verifica assinaturas.</p></div></div>{% endif %}
+{% if not c.signed_on and c.status != 'cancelado' %}
+<section class="panel" id="assinado">
+  <div class="panel-head"><h2>Contrato assinado</h2><span class="badge warn">Falta assinar</span></div>
+  <h3 class="step">1. Assine no GOV.BR</h3>
+  <p class="sub">Baixe o PDF (botão acima) e assine em <a href="https://assinador.iti.br" rel="noopener noreferrer" target="_blank">assinador.iti.br</a> com conta prata ou ouro.</p>
+  <h3 class="step">2. Peça a assinatura de quem contratou</h3>
+  <p class="sub">A outra parte assina <em>o mesmo arquivo</em>. Confira o resultado em <a href="https://validar.iti.gov.br/" rel="noopener noreferrer" target="_blank">validar.iti.gov.br</a>.</p>
+  <h3 class="step">3. Guarde o arquivo final aqui</h3>
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('upload_signed_contract', contract_id=c.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}">
+    {{ drop('application/pdf', 'Arraste o contrato assinado ou clique para escolher', 'Só PDF sem senha, até 4 MB') }}
+    <label>Data da assinatura<input type="date" name="signed_on" value="{{ today }}" max="{{ today }}" required></label>
+    <label class="check"><input type="checkbox" name="confirm" value="sim" required> Confirmo que as duas partes assinaram este arquivo</label>
+    <p class="sub">Depois de guardado, o arquivo não pode ser trocado.</p>
+    <button class="attach">Guardar contrato assinado</button>
+  </form>
+</section>
+{% endif %}
+{% if c.signed_on %}
+<section class="panel" id="assinado">
+  <div class="panel-head"><h2>Contrato assinado</h2><span class="badge ok">Guardado</span></div>
+  <p><a class="button" href="{{ url_for('download_signed_contract', contract_id=c.id) }}">Baixar contrato assinado</a></p>
+  <p class="sub">Assinatura informada em {{ c.signed_on.split('-').reverse().join('/') }}. O sistema não verifica assinaturas.</p>
+  <details><summary>Código de integridade do arquivo</summary><p class="sub hash">SHA-256: {{ c.signed_sha256 }}</p></details>
+</section>
+{% endif %}
 <div data-tabs>
 {% if not c.signed_on %}
 <section data-tab="Atualizar situação" id="situacao">
   <section class="panel"><h2>Atualizar situação</h2><form method="post" class="grid" action="{{ url_for('contract_status', contract_id=c.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Situação<select name="status">{% for s in ['rascunho','gerado','enviado','aguardando assinatura','cancelado'] %}<option {% if c.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label><label>Data do evento<input type="date" name="event_date" max="{{ today }}" required></label><label>Motivo<input name="reason" required></label><button>Registrar situação</button></form></section>
-</section>
-<section data-tab="Registrar PDF assinado" id="assinado">
-  <section class="panel"><h2>Registrar PDF assinado</h2><div class="alert warn"><div><p>O arquivo deve ter até 1 MiB, sem senha. A versão e o arquivo não poderão ser substituídos.</p></div></div><form method="post" enctype="multipart/form-data" action="{{ url_for('upload_signed_contract', contract_id=c.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>PDF assinado<input type="file" name="pdf" accept="application/pdf" required></label><label>Data informada da assinatura<input type="date" name="signed_on" max="{{ today }}" required></label><label><input type="checkbox" name="confirm" value="sim" required> Confirmo que as partes assinaram este arquivo</label><button>Registrar arquivo</button></form></section>
 </section>
 {% endif %}
 <section data-tab="Conferência GOV.BR" id="conferencia" data-count="{{ validations|length }}">

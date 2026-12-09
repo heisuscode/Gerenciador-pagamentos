@@ -1,4 +1,4 @@
-﻿{% extends 'base.html' %}{% from '_icons.html' import icon %}
+﻿{% extends 'base.html' %}{% from '_icons.html' import icon %}{% from '_drop.html' import drop %}
 {% block crumbs %}<a href="/cobrancas">Cobranças</a>{% if c.client %}<a href="/clientes/{{ c.client_id }}/editar">{{ c.client }}</a>{% endif %}<a href="{{ url_for('project', project_id=c.project_id) }}#financeiro">{{ c.project }}</a><span>{{ c.kind|capitalize }}</span>{% endblock %}
 {% block content %}
 {% set open = not c.cancelled and balance > 0 %}
@@ -84,25 +84,31 @@
 
 {% if receipts is defined %}
 <section class="panel" id="comprovantes">
-  <h2>Comprovante de pagamento</h2>
-  <ul class="list">{% set list = receipts %}{% include '_files.html' %}</ul>
-  <form method="post" enctype="multipart/form-data" action="/cobrancas/{{ c.id }}/comprovante"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>PDF, JPG ou PNG (até 4 MB)<input type="file" name="pdf" accept="application/pdf,image/jpeg,image/png" required></label><button>Anexar comprovante</button></form>
+  <div class="panel-head"><h2>Comprovante de pagamento</h2><span class="badge {{ 'ok' if receipts|length else '' }}">{{ 'Guardado' if receipts|length else 'Sem arquivo' }}</span></div>
+  {% if receipts|length %}<ul class="list">{% set list = receipts %}{% include '_files.html' %}</ul>{% endif %}
+  <form method="post" enctype="multipart/form-data" action="/cobrancas/{{ c.id }}/comprovante"><input type="hidden" name="csrf" value="{{ csrf() }}">{{ drop('application/pdf,image/jpeg,image/png', 'Arraste o comprovante ou clique para escolher', 'PDF, JPG ou PNG, até 4 MB') }}<button class="attach">Anexar comprovante</button></form>
 </section>
 {% endif %}
 
 <section class="panel" id="nota">
-  <h2>Nota fiscal</h2>
-  {% if has_invoice %}<p><a class="button ghost" href="/cobrancas/{{ c.id }}/nota.pdf">Baixar nota fiscal</a></p>{% else %}<p class="empty">Nenhuma nota anexada.</p>
-  <p class="sub">1. Abra o emissor do governo e copie os dados abaixo. 2. Baixe o PDF da nota. 3. Anexe aqui.</p>
-  <dl class="kv">
-    <dt>Tomador</dt><dd>{{ c.client }}</dd>
-    <dt>CPF/CNPJ</dt><dd>{{ c.client_document or 'não cadastrado (preencha no cliente)' }}</dd>
-    <dt>E-mail</dt><dd>{{ c.client_email or 'não cadastrado' }}</dd>
-    <dt>Valor</dt><dd>{{ c.amount_cents|brl }}</dd>
-    <dt>Descrição do serviço</dt><dd>{{ c.kind|capitalize }} do projeto {{ c.project }}, vencimento {{ c.due.split('-').reverse().join('/') }}</dd>
-  </dl>
-  <p><a class="button ghost" href="https://www.nfse.gov.br/EmissorNacional" target="_blank" rel="noopener">Abrir Emissor Nacional</a></p>{% endif %}
-  <form method="post" enctype="multipart/form-data" action="/cobrancas/{{ c.id }}/nota"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>PDF da nota (até 4 MB)<input type="file" name="pdf" accept="application/pdf" required></label><button>{{ 'Substituir nota' if has_invoice else 'Anexar nota' }}</button></form>
+  <div class="panel-head"><h2>Nota fiscal</h2><span class="badge {{ 'ok' if has_invoice else '' }}">{{ 'Guardada' if has_invoice else 'Sem nota' }}</span></div>
+  {% if has_invoice %}<p><a class="button ghost" href="/cobrancas/{{ c.id }}/nota.pdf">Baixar nota fiscal</a></p>
+  <details><summary>Substituir a nota</summary>
+    <form method="post" enctype="multipart/form-data" action="/cobrancas/{{ c.id }}/nota"><input type="hidden" name="csrf" value="{{ csrf() }}">{{ drop('application/pdf', 'Arraste o novo PDF ou clique para escolher', 'Só PDF, até 4 MB') }}<button class="attach">Substituir nota</button></form>
+  </details>
+  {% else %}
+  <h3 class="step">1. Copie os dados para o emissor do governo</h3>
+  {% set service = (c.kind|capitalize) + ' do projeto ' + c.project + ', vencimento ' + c.due.split('-').reverse().join('/') %}
+  <ul class="list copy-list">
+    {% for item in [['Tomador', c.client], ['CPF/CNPJ', c.client_document], ['E-mail', c.client_email], ['Valor', c.amount_cents|brl], ['Descrição', service]] %}
+    <li><span class="meta">{{ item[0] }}</span><strong>{{ item[1] or 'não cadastrado' }}</strong>{% if item[1] %}<button type="button" class="ghost small" data-copy-text="{{ item[1] }}" aria-label="Copiar {{ item[0] }}">Copiar</button>{% else %}<a class="button ghost small" href="/clientes/{{ c.client_id }}/editar">Preencher</a>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  <h3 class="step">2. Emita a nota e baixe o PDF</h3>
+  <p><a class="button ghost" href="https://www.nfse.gov.br/EmissorNacional" target="_blank" rel="noopener">Abrir Emissor Nacional</a></p>
+  <h3 class="step">3. Guarde a nota aqui</h3>
+  <form method="post" enctype="multipart/form-data" action="/cobrancas/{{ c.id }}/nota"><input type="hidden" name="csrf" value="{{ csrf() }}">{{ drop('application/pdf', 'Arraste o PDF da nota ou clique para escolher', 'Só PDF, até 4 MB') }}<button class="attach">Anexar nota</button></form>
+  {% endif %}
 </section>
 
 {% if not c.cancelled and g.user.role == 'admin' and c.project_status == 'cancelado' %}

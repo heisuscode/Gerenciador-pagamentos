@@ -1,0 +1,2 @@
+{# Área de envio: o input cobre a caixa, então clicar e arrastar funcionam sem biblioteca. #}
+{% macro drop(accept, title, hint) %}<label class="drop"><b data-drop-name>{{ title }}</b><span>{{ hint }}</span><input type="file" name="pdf" accept="{{ accept }}" required></label>{% endmacro %}

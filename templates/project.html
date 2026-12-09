@@ -139,7 +139,8 @@
 
 <section data-tab="Contratos" id="contratos" data-count="{{ contracts|length }}">
   <section class="panel"><h2>Contratos</h2>
-    <ul class="list">{% for c in contracts %}<li><a href="{{ url_for('contract_detail', contract_id=c.id) }}">Versão {{ c.version }} · {{ c.status }}</a><a href="/contratos/{{ c.id }}/pdf">Baixar PDF</a></li>{% else %}<li class="empty">Nenhuma minuta criada.</li>{% endfor %}</ul>
+    <ul class="list">{% for c in contracts %}<li><a href="{{ url_for('contract_detail', contract_id=c.id) }}">Versão {{ c.version }} · {{ c.status }}</a><span class="actions"><a class="button ghost small" href="/contratos/{{ c.id }}/pdf">Baixar PDF</a>{% if c.signed_on %}<a class="button small" href="/contratos/{{ c.id }}/assinado.pdf">Baixar assinado</a>{% elif c.status != 'cancelado' %}<a class="button small" href="/contratos/{{ c.id }}#assinado">Anexar assinado</a>{% endif %}</span></li>{% else %}<li class="empty">Nenhuma minuta criada.</li>{% endfor %}</ul>
+    <p class="sub">Contrato feito fora do sistema? Guarde em <a href="/clientes/{{ p.client_id }}/editar#documentos">Documentos do cliente</a>.</p>
     <p class="back"><a href="https://www.gov.br/governodigital/pt-br/identidade/assinatura-eletronica/assinatura-eletronica/" rel="noopener noreferrer" target="_blank">Portal GOV.BR para assinatura ↗</a> · <a href="https://validar.iti.gov.br/" rel="noopener noreferrer" target="_blank">Validar assinatura ↗</a></p>
   </section>
 </section>
