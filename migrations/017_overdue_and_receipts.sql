@@ -1,0 +1,2 @@
+CREATE TABLE charge_overdue_reminders(charge_id INTEGER PRIMARY KEY REFERENCES charges(id), sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE receipt_emails(payment_id INTEGER PRIMARY KEY REFERENCES payments(id), queued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, sent_at TEXT);

@@ -57,15 +57,19 @@ test('lembretes: só mensalidade a vencer em 5 dias, com Pix, uma vez só, e API
   }
 });
 
-test('script do Google: envia, só marca o que foi enviado e um erro não trava os outros', () => {
-  const enviados = [], marcados = [];
+test('script do Google: envia, só confirma o que foi enviado, e o WhatsApp é só para o dono', () => {
+  const enviados = [], confirmados = [], chamadas = [];
+  const props = { HEISUS_API_TOKEN: 'token', CALLMEBOT_NUMERO: '5500000000000', CALLMEBOT_APIKEY: 'chave-teste' };
   const sandbox = {
-    PropertiesService: { getScriptProperties: () => ({ getProperty: () => 'token' }) },
-    UrlFetchApp: { fetch: (url, o) => { if (o.method === 'post') marcados.push(url.split('/').at(-2)); return { getContentText: () => JSON.stringify([{ charge_id: 1, email: 'ruim' }, { charge_id: 2, email: 'bom@example.test' }]) }; } },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: nome => props[nome] }) },
+    UrlFetchApp: { fetch: (url, o) => { chamadas.push(url); if (o?.method === 'post') confirmados.push(url.split('/').at(-1)); return { getContentText: () => JSON.stringify({ emails: [{ email: 'ruim', confirmar: '/api/tarefas/atraso/1' }, { email: 'bom@example.test', confirmar: '/api/tarefas/atraso/2' }], aviso: { assunto: 'Resumo', texto: 'Maria deve', whatsapp: '1 atrasada' } }) }; } },
     MailApp: { sendEmail: to => { if (to === 'ruim') throw new Error('endereço inválido'); enviados.push(to); } },
   };
   runInNewContext(readFileSync(new URL('../docs/lembretes.gs', import.meta.url), 'utf8'), sandbox);
-  assert.throws(() => sandbox.enviarLembretes(), /cobrança 1/);
-  assert.deepEqual(enviados, ['bom@example.test']);
-  assert.deepEqual(marcados, ['2']);
+  assert.throws(() => sandbox.enviarLembretes(), /atraso\/1/);
+  assert.deepEqual(enviados, ['bom@example.test', 'voce@example.com']);
+  assert.deepEqual(confirmados, ['2']);
+  const zap = chamadas.find(url => url.includes('callmebot'));
+  assert.match(zap, /text=1%20atrasada$/);
+  assert.doesNotMatch(zap, /Maria/);
 });

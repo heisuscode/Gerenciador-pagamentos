@@ -73,7 +73,8 @@
       <p class="sub">{{ pay.paid_on.split('-').reverse().join('/') }} · {{ pay.method }}{% if pay.note %} · {{ pay.note }}{% endif %}</p>
       {% if pay.void_id %}<p class="sub">Estornado em {{ pay.void_created_at }} · motivo: {{ pay.void_reason }}</p>
       {% endif %}
-      {% if not pay.void_id and receipts is defined %}<p><a class="button ghost small" href="/pagamentos/{{ pay.id }}/recibo.pdf">Gerar recibo</a></p>{% endif %}
+      {% if not pay.void_id and receipts is defined %}<div class="actions receipt-actions"><a class="button ghost small" href="/pagamentos/{{ pay.id }}/recibo.pdf">Gerar recibo</a><a class="button ghost small" href="/pagamentos/{{ pay.id }}/recibo/whatsapp" target="_blank" rel="noopener">{{ icon('whatsapp') }} Enviar no WhatsApp</a>{% if c.client_email %}<form method="post" action="/pagamentos/{{ pay.id }}/recibo/email"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="ghost small">{{ 'Enviar de novo por e-mail' if receipt_emails[pay.id] else 'Enviar por e-mail' }}</button></form>{% endif %}</div>
+      {% if receipt_emails[pay.id] == 'fila' %}<p class="sub">Recibo na fila: o e-mail sai em até 1 hora.</p>{% elif receipt_emails[pay.id] %}<p class="sub">Recibo enviado por e-mail.</p>{% endif %}{% endif %}
       {% if not pay.void_id and g.user.role == 'admin' %}<details class="danger-zone"><summary>Estornar registro</summary><p class="sub">Use só se o registro estiver errado. Não devolve dinheiro: o valor deixa de contar no saldo e nos relatórios.</p><form method="post" action="{{ url_for('void_payment', payment_id=pay.id) }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Motivo<input name="reason" maxlength="2000" required></label><label class="check"><input type="checkbox" name="confirm" value="sim" required> Confirmo o estorno deste registro</label><button class="danger">Estornar registro</button></form></details>{% endif %}
     </li>
   {% endfor %}

@@ -1,4 +1,5 @@
 import {receiptPdf} from './receipt.js';
+import {pendingTasks,confirmTask,queueReceipt,receiptPath,checkReceiptPath,receiptWhatsapp,backupData,backupFile} from './remote_tasks.js';
 import {changeRemoteMonthly} from './remote_project_edit.js';
 import {saveDocument,saveReceipt,chargeReceipts,clientFiles,readAttachment,deleteAttachment} from './remote_files.js';
 import {importRemoteProject,remoteConditionsContext,changeRemoteConditions} from './remote_project_import.js';
@@ -31,10 +32,17 @@ template.addFilter('brl_short',value=>{const v=Number(value||0)/100;return Math.
 template.addFilter('money_input', cents=>(Number(cents||0)/100).toFixed(2));
 template.addFilter('monthly', monthlyCents);
 template.addFilter('brl',cents=>'R$ '+(Number(cents||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}));
+process.env.TZ='America/Sao_Paulo';
 export function createRemoteApp({db,secret,secure=false,signedStorageAllowed=false,apiToken=''}){if(!db||typeof secret!=='string'||secret.length<32)throw new Error('Banco e segredo de pelo menos 32 caracteres são obrigatórios.');const app=express();app.disable('x-powered-by');if(secure)app.set('trust proxy',1);app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'"});next();});app.use('/static',express.static(staticDir,{fallthrough:false}));app.use(express.urlencoded({extended:false,limit:'2mb'}));app.use(cookieSession({name:'session',keys:[secret],httpOnly:true,sameSite:'strict',secure}));
  // API dos lembretes: sem sessão nem CSRF, protegida por token. Sem HEISUS_API_TOKEN ela não existe.
  const api=(req,res,next)=>{if(String(apiToken).length<32)return res.sendStatus(404);const a=Buffer.from(req.get('authorization')||''),b=Buffer.from('Bearer '+apiToken);if(a.length!==b.length||!timingSafeEqual(a,b))return res.sendStatus(401);next();};
  app.get('/api/lembretes',api,async(req,res,next)=>{try{const d=new Date(Date.now()-3*3600e3);res.json(await listReminders(db,d.toISOString().slice(0,10)));}catch(e){next(e);}});
+ app.get('/api/tarefas',api,async(req,res,next)=>{try{res.json(await pendingTasks(db,new Date(Date.now()-3*3600e3).toISOString().slice(0,10),req.query.so==='recibos'));}catch(e){next(e);}});
+ app.post('/api/tarefas/:tipo/:id',api,async(req,res,next)=>{try{await confirmTask(db,req.params.tipo,Number(req.params.id)||0);res.json({ok:true});}catch(e){next(e);}});
+ app.get('/api/backup',api,async(req,res,next)=>{try{res.json(await backupData(db));}catch(e){next(e);}});
+ app.get('/api/backup/:tipo/:id',api,async(req,res,next)=>{try{res.type('application/octet-stream').send(await backupFile(db,req.params.tipo,Number(req.params.id)||0));}catch(e){next(e);}});
+ // Recibo por link assinado: é a única página sem login, e só abre com a assinatura certa.
+ app.get('/r/:id/:expires/:sig',async(req,res,next)=>{try{const id=checkReceiptPath(secret,req.params);res.type('application/pdf').set('Content-Disposition',`inline; filename="recibo-${id}.pdf"`).send(await receiptPdf(db,id));}catch(e){next(e);}});
  app.post('/api/lembretes/:id/enviado',api,async(req,res,next)=>{try{await markReminderSent(db,Number(req.params.id)||0);res.json({ok:true});}catch(e){next(e);}});
  app.use((req,res,next)=>{const original=res.redirect.bind(res);res.redirect=(a,b)=>typeof a==='number'?original(a,b):original(303,a);next();});
  const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:4*1048576,files:1,fields:10,fieldSize:8192},defParamCharset:'utf8'}).single('pdf');
@@ -59,7 +67,9 @@ export function createRemoteApp({db,secret,secure=false,signedStorageAllowed=fal
  app.post('/etapas/:id',async(req,res,next)=>{try{const d=new Date(),today=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`,id=await updateRemoteStage(db,idFor(req),req.body,req.user.id,today);res.redirect(`/projetos/${id}`);}catch(e){next(e);}});
  app.get('/etapas/:id/historico',async(req,res,next)=>{try{await renderPage(req,res,'stage_history.html',await remoteStageHistory(db,idFor(req)));}catch(e){next(e);}});
  function localToday(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
- app.get('/cobrancas',async(req,res,next)=>{try{const q=req.query;await renderPage(req,res,'charges.html',await listRemoteCharges(db,{tab:String(q.aba||'aberto'),q:String(q.q||''),client:String(q.cliente||'')},localToday()));}catch(e){next(e);}});app.get('/cobrancas/:id',async(req,res,next)=>{try{const id=idFor(req);await renderPage(req,res,'charge.html',{...await getRemoteCharge(db,id,localToday()),receipts:await chargeReceipts(db,id),has_invoice:(await db.execute({sql:'SELECT 1 FROM charge_invoices WHERE charge_id=?',args:[id]})).rows.length>0});}catch(e){next(e);}});
+ app.get('/cobrancas',async(req,res,next)=>{try{const q=req.query;await renderPage(req,res,'charges.html',await listRemoteCharges(db,{tab:String(q.aba||'aberto'),q:String(q.q||''),client:String(q.cliente||'')},localToday()));}catch(e){next(e);}});app.get('/cobrancas/:id',async(req,res,next)=>{try{const id=idFor(req);await renderPage(req,res,'charge.html',{...await getRemoteCharge(db,id,localToday()),receipts:await chargeReceipts(db,id),receipt_emails:Object.fromEntries((await db.execute({sql:'SELECT q.payment_id,q.sent_at FROM receipt_emails q JOIN payments p ON p.id=q.payment_id WHERE p.charge_id=?',args:[id]})).rows.map(r=>[r.payment_id,r.sent_at||'fila'])),has_invoice:(await db.execute({sql:'SELECT 1 FROM charge_invoices WHERE charge_id=?',args:[id]})).rows.length>0});}catch(e){next(e);}});
+ app.post('/pagamentos/:id/recibo/email',async(req,res,next)=>{try{res.redirect(`/cobrancas/${await queueReceipt(db,idFor(req))}#historico`);}catch(e){next(e);}});
+ app.get('/pagamentos/:id/recibo/whatsapp',async(req,res,next)=>{try{const id=idFor(req);await receiptPdf(db,id);res.redirect(await receiptWhatsapp(db,id,`${req.protocol}://${req.get('host')}${receiptPath(secret,id)}`));}catch(e){next(e);}});
  app.post('/cobrancas/:id',async(req,res,next)=>{try{const id=idFor(req);await recordRemotePayment(db,id,req.body,localToday());res.redirect(`/cobrancas/${id}`);}catch(e){next(e);}});
  app.post('/cobrancas/:id/nota',async(req,res,next)=>{try{const id=idFor(req);await saveInvoice(db,id,req.file,signedStorageAllowed);res.redirect(`/cobrancas/${id}`);}catch(e){next(e);}});
  app.get('/cobrancas/:id/nota.pdf',async(req,res,next)=>{try{const id=idFor(req);res.type('application/pdf').attachment(`nota-fiscal-${id}.pdf`).send(await readInvoice(db,id));}catch(e){next(e);}});
