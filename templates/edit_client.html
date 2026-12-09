@@ -23,6 +23,12 @@
 <section data-tab="Contratos" id="contratos" data-count="{{ contracts|length }}">
   <section class="panel"><h2>Contratos</h2><ul class="list">{% for c in contracts %}<li><a href="{{ url_for('contract_detail', contract_id=c.id) }}">{{ c.project }} · versão {{ c.version }}</a><span class="badge">{{ c.status }}</span></li>{% else %}<li class="empty">Nenhum contrato.</li>{% endfor %}</ul></section>
 </section>
+{% if files is defined %}<section data-tab="Documentos" id="documentos" data-count="{{ files|length + invoices|length }}">
+  <section class="panel"><h2>Documentos e comprovantes</h2><ul class="list">{% set list = files %}{% include '_files.html' %}</ul>
+    <form method="post" enctype="multipart/form-data" action="/clientes/{{ client.id }}/arquivos"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Novo documento: PDF, JPG ou PNG (até 4 MB)<input type="file" name="pdf" accept="application/pdf,image/jpeg,image/png" required></label><button>Anexar documento</button></form>
+  </section>
+  <section class="panel"><h2>Notas fiscais</h2><ul class="list">{% for i in invoices %}<li><a href="/cobrancas/{{ i.charge_id }}/nota.pdf">{{ i.project }} · vencimento {{ i.due.split('-').reverse().join('/') }}</a><span class="meta">enviada em {{ i.uploaded_at }}</span></li>{% else %}<li class="empty">Nenhuma nota. Anexe na página de cada cobrança.</li>{% endfor %}</ul></section>
+</section>{% endif %}
 <section data-tab="Histórico" id="historico" data-count="{{ history|length }}">{% include '_change_history.html' %}</section>
 </div>
 {% endblock %}

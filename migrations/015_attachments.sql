@@ -1,0 +1,9 @@
+CREATE TABLE attachments(
+ id INTEGER PRIMARY KEY,
+ client_id INTEGER NOT NULL REFERENCES clients(id),
+ charge_id INTEGER REFERENCES charges(id),
+ name TEXT NOT NULL,
+ mime TEXT NOT NULL,
+ data BLOB NOT NULL,
+ uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
