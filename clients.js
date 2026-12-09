@@ -80,9 +80,11 @@ export function getClientDetails(db,id) {
     charges:db.prepare('SELECT c.id,c.kind,c.due,c.amount_cents,c.cancelled,p.name project,coalesce((SELECT sum(principal_cents) FROM active_payments WHERE charge_id=c.id),0) paid FROM charges c JOIN projects p ON p.id=c.project_id WHERE p.client_id=? ORDER BY c.due DESC').all(id),
     contracts:db.prepare('SELECT c.id,c.version,c.status,p.name project FROM contracts c JOIN projects p ON p.id=c.project_id WHERE p.client_id=? ORDER BY c.id DESC').all(id)};
 }
+// Celular brasileiro escrito sem o 9 (8 dígitos começando em 6 a 9) ganha o 9; telefone fixo fica como está.
+export const with9=digits=>digits.replace(/^(55[0-9]{2})([6-9][0-9]{7})$/,(_,ddd,rest)=>ddd+'9'+rest);
 export function prepareWhatsapp(form) {
   const number=checkedPhone(String(form.number ?? ''));
-  const digits=number.replace(/[^0-9]/g,'');
+  const digits=with9(number.replace(/[^0-9]/g,''));
   const message=String(form.message ?? '').trim();
   if (digits.length<12 || digits.length>15 || digits.startsWith('0') || !message || length(message)>2000 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(message)) invalid('Informe número internacional sem zeros à esquerda e mensagem válida');
   return {number,message,link:`https://wa.me/${digits}?text=${encodeURIComponent(message).replace(/[!'()*]/g,c=>`%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`};

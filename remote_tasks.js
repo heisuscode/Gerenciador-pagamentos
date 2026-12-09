@@ -3,6 +3,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 import {listReminders,pixCode} from './remote_reminders.js';
 import {reminderHtml,signature} from './reminder_email.js';
 import {receiptPdf} from './receipt.js';
+import {with9} from './clients.js';
 function fail(message,status=400){const e=new Error(message);e.status=status;throw e;}
 const money=n=>'R$ '+(n/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const br=date=>date.split('-').reverse().join('/');
@@ -73,7 +74,7 @@ export function checkReceiptPath(secret,{id,expires,sig},now=Date.now()){
 export async function receiptWhatsapp(db,paymentId,link){
  const row=(await db.execute({sql:'SELECT k.name client,k.whatsapp,k.phone,p.principal_cents+p.interest_cents total FROM payments p JOIN charges c ON c.id=p.charge_id JOIN projects j ON j.id=c.project_id JOIN clients k ON k.id=j.client_id WHERE p.id=?',args:[paymentId]})).rows[0];
  if(!row)fail('Não encontrado',404);
- let digits=String(row.whatsapp||row.phone||'').replace(/[^0-9]/g,'');if(digits.length===10||digits.length===11)digits='55'+digits;
+ let digits=String(row.whatsapp||row.phone||'').replace(/[^0-9]/g,'');if(digits.length===10||digits.length===11)digits='55'+digits;digits=with9(digits);
  return `https://wa.me/${digits}?text=`+encodeURIComponent(`Olá, ${row.client}! Recebemos o seu pagamento de ${money(row.total)}. Aqui está o recibo (link válido por 30 dias):\n${link}`);
 }
 

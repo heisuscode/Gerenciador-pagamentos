@@ -28,7 +28,7 @@
     <div><span>Valor da cobrança</span><strong>{{ c.amount_cents|brl }}</strong></div>
     <div class="paid"><span>Recebido</span><strong>{{ paid|brl }}</strong></div>
     <div class="{{ 'late' if late else ('due' if open else 'paid') }}"><span>Saldo</span><strong>{{ (0 if c.cancelled else balance)|brl }}</strong></div>
-    {% if late and suggested_cents > 0 %}<div class="late"><span>Juros sugeridos</span><strong>{{ suggested_cents|brl }}</strong></div>{% endif %}
+    {% if late and suggested_cents > 0 %}<div class="late"><span>{{ 'Multa e juros' if terms is defined else 'Juros sugeridos' }}</span><strong>{{ suggested_cents|brl }}</strong></div>{% endif %}
   </div>
   <svg class="ledger-bar" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="{{ pct }}% recebido"><rect class="paid" x="0" y="0" height="12" width="{{ pct }}"></rect><rect class="{{ 'late' if late else 'due' }}" x="{{ pct }}" y="0" height="12" width="{{ 100 - pct }}"></rect></svg>
   <p class="sub">{{ pct }}% recebido{% if pays|length %} · {{ pays|length }} registro(s){% endif %}</p>
@@ -46,6 +46,17 @@
     <label>Data do recebimento<input type="date" name="paid_on" value="{{ today }}" max="{{ today }}" required></label>
     <label>Forma de pagamento<select name="method">{% for m in ['Pix','dinheiro','transferência','cartão de crédito','cartão de débito','boleto','outra'] %}<option>{{ m }}</option>{% endfor %}</select></label>
     <label>Observações (opcional)<input name="note" placeholder="Ex.: comprovante no WhatsApp"></label>
+    {% if terms is defined %}
+    {% if suggested_cents > 0 %}
+    <details class="form-details panel" open><summary>Multa e juros por atraso · {{ suggested_cents|brl }}</summary>
+      <div class="grid">
+        <label class="check"><input type="checkbox" name="charge_interest"> Cobrar neste recebimento</label>
+        <label>Multa e juros recebidos (R$)<input name="interest" type="number" step="0.01" min="0" value="{{ suggested_cents|money_input }}"></label>
+        <p class="sub">Como no contrato: multa de {{ terms.fine }}% e juros de {{ terms.monthly }}% ao mês, por dia de atraso, calculados até hoje. Marque a caixa só se for cobrar.</p>
+      </div>
+    </details>
+    {% endif %}
+    {% else %}
     {% if c.kind == 'mensalidade' %}
     <details class="form-details panel"><summary>Cobrar juros por atraso{% if suggested_cents > 0 %} · sugerido {{ suggested_cents|brl }}{% endif %}</summary>
       <div class="grid">
@@ -56,6 +67,7 @@
       </div>
     </details>
     {% else %}<input type="hidden" name="interest_rate_pct" value="{{ rate }}">{% endif %}
+    {% endif %}
     <button>{{ icon('check') }} Registrar recebimento</button>
   </form>
 </section>

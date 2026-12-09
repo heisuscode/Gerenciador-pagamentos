@@ -224,7 +224,7 @@ document.querySelectorAll('[data-wa-form]').forEach(form=>{
   const messageLink=document.querySelector('[data-wa="message"]'), pixLink=document.querySelector('[data-wa="pix"]');
   const warn=form.querySelector('[data-wa-warn]'), pix=document.getElementById('pix-code');
   const update=()=>{
-    const digits=form.elements.number.value.replace(/[^0-9]/g,''), valid=digits.length>=12 && digits.length<=15;
+    const typed=form.elements.number.value.replace(/[^0-9]/g,''), digits=typed.replace(/^(55[0-9]{2})([6-9][0-9]{7})$/,(_,ddd,rest)=>ddd+'9'+rest), valid=digits.length>=12 && digits.length<=15;
     const point=(link,text)=>{
       if (!link) return;
       if (valid && text.trim()) link.href='https://wa.me/'+digits+'?text='+encodeURIComponent(text); else link.removeAttribute('href');
@@ -232,7 +232,7 @@ document.querySelectorAll('[data-wa-form]').forEach(form=>{
     };
     point(messageLink,form.elements.message.value);
     point(pixLink,pix?pix.value:'');
-    warn.hidden=!(digits.startsWith('55') && digits.length===12);
+    warn.hidden=digits===typed;
   };
   form.querySelector('[data-wa-submit]').hidden=true;
   form.addEventListener('input',update);

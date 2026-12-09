@@ -17,7 +17,7 @@
     <h2>1. Mensagem</h2>
     <form method="post" data-wa-form><input type="hidden" name="csrf" value="{{ csrf() }}">
       <label>WhatsApp de quem vai receber<input name="number" value="{{ number }}" inputmode="tel" required></label>
-      <p class="sub wa-warn" data-wa-warn hidden>Este número tem 8 dígitos depois do DDD. Celulares costumam ter 9: confira antes de enviar.</p>
+      <p class="sub wa-warn" data-wa-warn hidden>Completei o 9 que faltava: o envio vai para o celular com 9 dígitos.</p>
       <label>Texto (pode editar)<textarea name="message" rows="7" maxlength="2000" required>{{ message }}</textarea></label>
       <button class="ghost" data-wa-submit>Atualizar links</button>
     </form>
