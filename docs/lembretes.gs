@@ -25,7 +25,7 @@ function enviarEmails_(emails, erros) {
   }
 }
 
-// Todo dia às 9h: lembretes antes do vencimento, avisos de atraso e o seu resumo.
+// Todo dia às 12h: lembretes antes do vencimento, avisos de atraso e o seu resumo.
 function enviarLembretes() {
   const tarefas = JSON.parse(buscar('/api/tarefas').getContentText());
   const erros = [];
@@ -68,7 +68,7 @@ function backup() {
 function ligar() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   const agenda = nome => ScriptApp.newTrigger(nome).timeBased();
-  agenda('enviarLembretes').everyDays(1).atHour(9).inTimezone('America/Sao_Paulo').create();
+  agenda('enviarLembretes').everyDays(1).atHour(12).inTimezone('America/Sao_Paulo').create();
   agenda('enviarRecibos').everyHours(1).create();
   agenda('backup').onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(8).inTimezone('America/Sao_Paulo').create();
   backup();

@@ -2,7 +2,7 @@
 
 | Quando | O que faz |
 |---|---|
-| Todo dia, 9h | Lembrete de mensalidade (até 5 dias antes), aviso de atraso (3 a 30 dias depois, uma vez) e o resumo por e-mail para a equipe (lista em `AVISO_PARA`) |
+| Todo dia, 12h | Lembrete de mensalidade (até 5 dias antes), aviso de atraso (3 a 30 dias depois, uma vez) e o resumo por e-mail para a equipe (lista em `AVISO_PARA`) |
 | De hora em hora | Envia os recibos que você pediu em "Enviar por e-mail" |
 | Segunda, 8h | Copia dados, notas, comprovantes e contratos assinados para a pasta "heisus pagamentos db backup" do seu Drive |
 
