@@ -24,7 +24,7 @@ export function updateAlerts(db,form,userId){
  db.prepare('INSERT INTO audit(event,details) VALUES (?,?)').run('antecedência de alertas alterada',JSON.stringify({usuario_id:userId,anterior:previous,nova:Number(raw),motivo:reason}));});
 }
 
-export const companyFields={name:'Nome ou razão social',document:'CPF/CNPJ',responsible:'Responsável',address:'Endereço',city_forum:'Cidade/foro',email:'E-mail',phone:'WhatsApp/telefone',website:'Site',payment_instructions:'Instruções de pagamento'};
+export const companyFields={name:'Nome ou razão social',document:'CPF/CNPJ',responsible:'Responsável',address:'Endereço',city_forum:'Cidade/foro',email:'E-mail',phone:'WhatsApp/telefone',pix_key:'Chave Pix (CPF/CNPJ só números, e-mail, +55 DDD número ou aleatória)',website:'Site',payment_instructions:'Instruções de pagamento'};
 export function updateCompany(db,form,userId,sessionVersion){
  const values={};
  for(const key of Object.keys(companyFields)){

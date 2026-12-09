@@ -35,7 +35,7 @@ export async function getConfiguredApp(env=process.env){
   });
   const secure=env.VERCEL==='1'||env.NODE_ENV==='production'||env.COOKIE_SECURE==='1';
   const signedStorageAllowed=env.SIGNED_STORAGE_ALLOWED==='1'||env.SIGNED_STORAGE_ALLOWED==='true'||isLocal;
-  return {app:createRemoteApp({db,secret,secure,signedStorageAllowed}),db,isLocal};
+  return {app:createRemoteApp({db,secret,secure,signedStorageAllowed,apiToken:env.HEISUS_API_TOKEN||''}),db,isLocal};
 }
 
 export function getAppLazy(env=process.env){

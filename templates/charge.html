@@ -80,6 +80,21 @@
 </section>
 </div>
 
+<section class="panel" id="nota">
+  <h2>Nota fiscal</h2>
+  {% if has_invoice %}<p><a class="button ghost" href="/cobrancas/{{ c.id }}/nota.pdf">Baixar nota fiscal</a></p>{% else %}<p class="empty">Nenhuma nota anexada.</p>
+  <p class="sub">1. Abra o emissor do governo e copie os dados abaixo. 2. Baixe o PDF da nota. 3. Anexe aqui.</p>
+  <dl class="kv">
+    <dt>Tomador</dt><dd>{{ c.client }}</dd>
+    <dt>CPF/CNPJ</dt><dd>{{ c.client_document or 'não cadastrado (preencha no cliente)' }}</dd>
+    <dt>E-mail</dt><dd>{{ c.client_email or 'não cadastrado' }}</dd>
+    <dt>Valor</dt><dd>{{ c.amount_cents|brl }}</dd>
+    <dt>Descrição do serviço</dt><dd>{{ c.kind|capitalize }} do projeto {{ c.project }}, vencimento {{ c.due.split('-').reverse().join('/') }}</dd>
+  </dl>
+  <p><a class="button ghost" href="https://www.nfse.gov.br/EmissorNacional" target="_blank" rel="noopener">Abrir Emissor Nacional</a></p>{% endif %}
+  <form method="post" enctype="multipart/form-data" action="/cobrancas/{{ c.id }}/nota"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>PDF da nota (até 1 MiB)<input type="file" name="pdf" accept="application/pdf" required></label><button>{{ 'Substituir nota' if has_invoice else 'Anexar nota' }}</button></form>
+</section>
+
 {% if not c.cancelled and g.user.role == 'admin' and c.project_status == 'cancelado' %}
 <details class="panel danger-zone" id="cancelar"><summary>Cancelar esta cobrança</summary>
   <p class="sub">Só é possível cancelar cobranças sem nenhum pagamento registrado. Pagamentos estornados exigem tratamento manual.</p>
