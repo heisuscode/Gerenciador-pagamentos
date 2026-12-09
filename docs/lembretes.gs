@@ -10,7 +10,7 @@ function enviarLembretes() {
   // Um e-mail com problema não pode travar os outros.
   for (const l of lista) {
     try {
-      MailApp.sendEmail(l.email, l.assunto, l.texto);
+      MailApp.sendEmail(l.email, l.assunto, l.texto, { htmlBody: l.html, name: 'Heisus Code' });
       UrlFetchApp.fetch(SITE + '/api/lembretes/' + l.charge_id + '/enviado', Object.assign({ method: 'post' }, opcoes));
     } catch (erro) {
       erros.push('cobrança ' + l.charge_id + ': ' + erro.message);

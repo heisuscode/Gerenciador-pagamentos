@@ -1,4 +1,5 @@
 // Lembretes de mensalidade (lidos pelo script em docs/lembretes.gs) e nota fiscal anexada à cobrança.
+import {reminderHtml,signature} from './reminder_email.js';
 function fail(message,status=400){const e=new Error(message);e.status=status;throw e;}
 const money=n=>'R$ '+(n/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 
@@ -25,8 +26,8 @@ export async function listReminders(db,today,days=5){
   const texto=[`Olá, ${r.client}!`,'',`Passando para lembrar que a mensalidade de ${r.project}, no valor de ${money(r.balance)}, vence em ${due}.`,
    ...(pix?['','Para pagar por Pix, copie o código abaixo e cole no app do seu banco (Pix copia e cola):','',pix]:[]),
    ...(company.payment_instructions?['',company.payment_instructions]:[]),
-   '','Se já pagou, pode desconsiderar este e-mail.','',sender].join('\n');
-  return {charge_id:r.id,email:r.email,assunto:`Lembrete: mensalidade vence em ${due}`,texto,pix};
+   '','Se já pagou, pode desconsiderar este e-mail.','',signature(company.name)].join('\n');
+  return {charge_id:r.id,email:r.email,assunto:`Lembrete: mensalidade vence em ${due}`,texto,pix,html:reminderHtml({client:r.client,project:r.project,amount:money(r.balance),due,pix,instructions:company.payment_instructions,company:company.name})};
  });
 }
 export async function markReminderSent(db,id){

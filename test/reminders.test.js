@@ -28,6 +28,9 @@ test('lembretes: só mensalidade a vencer em 5 dias, com Pix, uma vez só, e API
     assert.match(list[0].pix, /br\.gov\.bcb\.pix.*540599\.90.*BRASILIA/i);
     assert.equal(list[0].pix.slice(-4), crc16(list[0].pix.slice(0, -4)));
 
+    assert.match(list[0].html, /HEISUS[\s\S]*R\$ 99,90[\s\S]*Heisus Code - Empresa Teste/);
+    await db.execute("UPDATE clients SET name='<script>x'");
+    assert.doesNotMatch((await listReminders(db, '2030-01-01'))[0].html, /<script>/);
     const token = 't'.repeat(40);
     const app = createRemoteApp({ db, secret: 'a'.repeat(40), apiToken: token });
     assert.equal((await request(app).get('/api/lembretes')).status, 401);

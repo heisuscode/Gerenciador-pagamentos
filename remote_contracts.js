@@ -1,7 +1,7 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {applyContractData} from './contracts.js';
 import {PDFDocument} from 'pdf-lib';
-import {document as pdfDocument} from './report_pdf.js';
+import {contractPdf} from './contract_pdf.js';
 import {withTransaction} from './remote_database.js';import {companyFields} from './settings.js';import {dateValue} from './diagnostics.js';
 function fail(message='Invalid data',status=400){const e=new Error(message);e.status=status;throw e;}
 async function rows(db,sql,args=[]){return (await db.execute({sql,args})).rows.map(r=>({...r}));}
@@ -34,8 +34,8 @@ export async function updateRemoteContractStatus(db,id,form,userId,today){const 
 export async function validateRemoteContract(db,id,form,userId,today){const checked=dateValue(String(form.checked_on ?? '')),result=String(form.result ?? '');if(form.confirm!=='sim'||!['válido','inválido','inconclusivo'].includes(result)||!checked||checked>today)fail('Conferência inválida');return withTransaction(db,async tx=>{const c=await get(tx,'SELECT signed_on FROM contracts WHERE id=?',id);if(!c.signed_on||checked<c.signed_on)fail('Conferência anterior à assinatura');await tx.execute({sql:'INSERT INTO contract_validations(contract_id,checked_on,result,note,user_id) VALUES (?,?,?,?,?)',args:[id,checked,result,String(form.note ?? '').trim(),userId]});await audit(tx,'conferência de contrato informada',{contrato_id:id,usuario_id:userId,data:checked,resultado:result});});}
 
 export async function generateRemoteContractPdf(db,id){
- const c=await get(db,'SELECT body FROM contracts WHERE id=?',id),[title,...lines]=c.body.split(/\r?\n/);
- return pdfDocument(title,lines.filter(l=>l.trim()).map(l=>({text:l,heading:/^CLÁUSULA /.test(l),gap:/^_{10}/.test(l)?36:0})));
+ const c=await get(db,'SELECT id,body,version FROM contracts WHERE id=?',id),company=(await rows(db,'SELECT name FROM company_settings WHERE id=1'))[0];
+ return contractPdf(c.body,{company:company.name,number:c.id,version:c.version});
 }
 
 export async function registerRemoteSignedPdf(db,id,form,file,userId,today,storageAllowed=false){
