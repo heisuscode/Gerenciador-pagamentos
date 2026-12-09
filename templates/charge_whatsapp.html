@@ -1,4 +1,39 @@
-{% extends 'base.html' %}{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('charge', charge_id=c.id) }}">Cobrança</a><span>WhatsApp</span>{% endblock %}{% block content %}<div class="heading"><div><h1>Preparar cobrança · {{ c.client }}</h1></div></div><section class="panel"><div class="alert info"><div><p>Revise o número e a mensagem. Juros sugeridos não são incluídos automaticamente e podem ser revisados. O link abre o WhatsApp para decisão manual; nada é enviado automaticamente.</p></div></div><form method="post"><input type="hidden" name="csrf" value="{{ csrf() }}"><label>Número internacional<input name="number" value="{{ number }}" required></label><label>Mensagem editável<textarea name="message" maxlength="2000" required>{{ message }}</textarea></label><button class="ghost">Atualizar links</button></form>
-{% if link %}<div class="actions"><a class="button" href="{{ link }}" target="_blank" rel="noopener noreferrer">1. Enviar mensagem ↗</a>{% if pix_link %}<a class="button" href="{{ pix_link }}" target="_blank" rel="noopener noreferrer">2. Enviar código Pix ↗</a>{% endif %}</div>{% else %}<p class="empty">Confira o número (55 + DDD + número) e clique em Atualizar links.</p>{% endif %}
-{% if pix %}<label>Código Pix copia e cola deste saldo<textarea readonly>{{ pix }}</textarea></label>{% elif pix is defined %}<div class="alert warn"><div><p>Cadastre a chave Pix em Configurações → Empresa para gerar o código.</p></div></div>{% endif %}
-<a class="back" href="{{ url_for('charge', charge_id=c.id) }}">Voltar à cobrança</a></section>{% endblock %}
+{% extends 'base.html' %}{% from '_icons.html' import icon %}
+{% block crumbs %}<a href="/cobrancas">Cobranças</a><a href="{{ url_for('charge', charge_id=c.id) }}">{{ c.client }}</a><span>WhatsApp</span>{% endblock %}
+{% block content %}
+<div class="heading">
+  <div><p class="eyebrow">{{ c.project }} · {{ c.kind }}</p><h1>Preparar cobrança de {{ c.client }}</h1></div>
+  <div class="actions"><a class="button ghost" href="{{ url_for('charge', charge_id=c.id) }}">Voltar à cobrança</a></div>
+</div>
+
+<section class="panel hero">
+  <p class="sub">Valor a receber</p>
+  <div class="hero-figure"><strong>{{ c.balance|brl }}</strong><span class="badge {{ 'danger' if late else 'info' }}">{{ 'Venceu em' if late else 'Vence em' }} {{ c.due.split('-').reverse().join('/') }}</span></div>
+  <p class="sub">São dois envios, nesta ordem. O WhatsApp abre com o texto pronto e você confirma: nada é enviado sozinho. Juros não entram no valor.</p>
+</section>
+
+<div class="cols wa-steps">
+  <section class="panel">
+    <h2>1. Mensagem</h2>
+    <form method="post" data-wa-form><input type="hidden" name="csrf" value="{{ csrf() }}">
+      <label>WhatsApp de quem vai receber<input name="number" value="{{ number }}" inputmode="tel" required></label>
+      <p class="sub wa-warn" data-wa-warn hidden>Este número tem 8 dígitos depois do DDD. Celulares costumam ter 9: confira antes de enviar.</p>
+      <label>Texto (pode editar)<textarea name="message" rows="7" maxlength="2000" required>{{ message }}</textarea></label>
+      <button class="ghost" data-wa-submit>Atualizar links</button>
+    </form>
+    <a class="button wa-send" data-wa="message" {% if link %}href="{{ link }}"{% endif %} target="_blank" rel="noopener noreferrer">{{ icon('whatsapp') }} Enviar mensagem</a>
+  </section>
+
+  <section class="panel">
+    <h2>2. Código Pix</h2>
+    {% if pix %}
+    <p class="sub">Vai sozinho, para a pessoa copiar a mensagem inteira e colar no app do banco.</p>
+    <label>Pix copia e cola de {{ c.balance|brl }}<textarea class="wa-code" id="pix-code" rows="6" readonly>{{ pix }}</textarea></label>
+    <button type="button" class="ghost" data-copy="pix-code">Copiar código</button>
+    <a class="button wa-send" data-wa="pix" {% if pix_link %}href="{{ pix_link }}"{% endif %} target="_blank" rel="noopener noreferrer">{{ icon('whatsapp') }} Enviar código Pix</a>
+    {% elif pix is defined %}
+    <div class="alert warn"><div><p>Cadastre a chave Pix em <a href="/configuracoes/empresa">Configurações → Empresa</a> para gerar o código.</p></div></div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

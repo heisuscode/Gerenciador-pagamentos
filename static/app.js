@@ -218,3 +218,30 @@ document.addEventListener('click', e => {
   if (!tr || e.target.closest('a,button,input,select,label,summary')) return;
   if (e.ctrlKey || e.metaKey) window.open(tr.dataset.href); else location.href = tr.dataset.href;
 });
+
+// WhatsApp da cobrança: os links acompanham o que está digitado, sem recarregar a página.
+document.querySelectorAll('[data-wa-form]').forEach(form=>{
+  const messageLink=document.querySelector('[data-wa="message"]'), pixLink=document.querySelector('[data-wa="pix"]');
+  const warn=form.querySelector('[data-wa-warn]'), pix=document.getElementById('pix-code');
+  const update=()=>{
+    const digits=form.elements.number.value.replace(/[^0-9]/g,''), valid=digits.length>=12 && digits.length<=15;
+    const point=(link,text)=>{
+      if (!link) return;
+      if (valid && text.trim()) link.href='https://wa.me/'+digits+'?text='+encodeURIComponent(text); else link.removeAttribute('href');
+      link.setAttribute('aria-disabled',String(!link.hasAttribute('href')));
+    };
+    point(messageLink,form.elements.message.value);
+    point(pixLink,pix?pix.value:'');
+    warn.hidden=!(digits.startsWith('55') && digits.length===12);
+  };
+  form.querySelector('[data-wa-submit]').hidden=true;
+  form.addEventListener('input',update);
+  form.addEventListener('submit',event=>event.preventDefault());
+  update();
+});
+
+document.querySelectorAll('[data-copy]').forEach(button=>button.addEventListener('click',async()=>{
+  const field=document.getElementById(button.dataset.copy);
+  try { await navigator.clipboard.writeText(field.value); button.textContent='Código copiado'; }
+  catch { field.select(); button.textContent='Selecionado: aperte Ctrl+C'; }
+}));
