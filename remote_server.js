@@ -3,7 +3,7 @@ import {remoteCancellationContext,requestRemoteCancellation,updateRemoteCancella
 import {remoteProjectEdit,editRemoteProject,remoteProjectPlan,changeRemoteProjectPlan} from './remote_project_edit.js';
 import {remoteSearch} from './search.js';
 import multer from 'multer';
-import {remoteContractDraft,createRemoteContract,remoteContractInfo,updateRemoteContractStatus,validateRemoteContract,generateRemoteContractPdf,registerRemoteSignedPdf,readRemoteSignedPdf} from './remote_contracts.js';
+import {remoteContractDraft,createRemoteContract,remoteContractInfo,updateRemoteContractStatus,validateRemoteContract,generateRemoteContractPdf,remoteContractForm,generateRemoteContract,registerRemoteSignedPdf,readRemoteSignedPdf} from './remote_contracts.js';
 import {createRemoteUser,setRemoteUserStatus,changeRemotePassword} from './remote_users.js';
 import {companyFields} from './settings.js';
 import {remoteFinancialReport,remoteOperationalReport,remoteReportOptions,remoteChargesCsvRows} from './remote_reports.js';
@@ -66,8 +66,8 @@ export function createRemoteApp({db,secret,secure=false,signedStorageAllowed=fal
  app.get('/relatorios/operacionais.csv',async(req,res,next)=>{try{const filters=reportFilters(req.query),data=await remoteOperationalReport(db,filters);res.type('text/csv').attachment('relatorio-operacional.csv').send(Buffer.from(csvEncode(operationalCsvRows(filters,data))));}catch(e){next(e);}});
  app.get('/relatorios.pdf',async(req,res,next)=>{try{const filters=reportFilters(req.query),data=await remoteFinancialReport(db,filters,localToday());res.type('application/pdf').attachment('relatorio-financeiro.pdf').send(await financialPdf(filters,data));}catch(e){next(e);}});
  app.get('/relatorios/operacionais.pdf',async(req,res,next)=>{try{const filters=reportFilters(req.query),data=await remoteOperationalReport(db,filters);res.type('application/pdf').attachment('relatorio-operacional.pdf').send(await operationalPdf(filters,data));}catch(e){next(e);}});
- app.get('/projetos/:id/contrato',async(req,res,next)=>{try{const copy=/^\d+$/.test(String(req.query.copiar??''))?Number(req.query.copiar):null;await renderPage(req,res,'contract.html',await remoteContractDraft(db,idFor(req),localToday(),copy));}catch(e){next(e);}});
- app.post('/projetos/:id/contrato',async(req,res,next)=>{try{const id=idFor(req);if(req.body.action==='preparar')return await renderPage(req,res,'contract.html',await remoteContractDraft(db,id,localToday(),null,req.body));await createRemoteContract(db,id,req.body.body);res.redirect(`/projetos/${id}`);}catch(e){next(e);}});
+ app.get('/projetos/:id/contrato',async(req,res,next)=>{try{const copy=/^\d+$/.test(String(req.query.copiar??''))?Number(req.query.copiar):null;if(copy)return await renderPage(req,res,'contract.html',await remoteContractDraft(db,idFor(req),localToday(),copy));await renderPage(req,res,'contract_form.html',await remoteContractForm(db,idFor(req),localToday()));}catch(e){next(e);}});
+ app.post('/projetos/:id/contrato',async(req,res,next)=>{try{const id=idFor(req);if(req.body.action==='gerar')return res.redirect(`/contratos/${await generateRemoteContract(db,id,req.body,localToday())}`);await createRemoteContract(db,id,req.body.body);res.redirect(`/projetos/${id}`);}catch(e){next(e);}});
  app.get('/contratos/:id',async(req,res,next)=>{try{await renderPage(req,res,'contract_detail.html',await remoteContractInfo(db,idFor(req),localToday()));}catch(e){next(e);}});
  app.post('/contratos/:id/situacao',async(req,res,next)=>{try{const id=idFor(req);await updateRemoteContractStatus(db,id,req.body,req.user.id,localToday());res.redirect(`/contratos/${id}`);}catch(e){next(e);}});
  app.post('/contratos/:id/conferencia',async(req,res,next)=>{try{const id=idFor(req);await validateRemoteContract(db,id,req.body,req.user.id,localToday());res.redirect(`/contratos/${id}`);}catch(e){next(e);}});

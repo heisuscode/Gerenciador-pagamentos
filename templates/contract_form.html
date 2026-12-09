@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% block crumbs %}<a href="/projetos">Projetos</a><a href="{{ url_for('project', project_id=p.id) }}">{{ p.name }}</a><span>Gerar contrato</span>{% endblock %}
+{% block content %}
+<div class="heading"><div><p class="eyebrow">{{ p.name }}</p><h1>Minuta de contrato</h1><p class="sub">Preencha o que faltar e gere. Os campos com * são obrigatórios.</p></div></div>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="action" value="gerar">
+<section class="panel"><h2>Cliente (contratante)</h2><div class="grid">
+<label>Nome completo ou razão social *<input name="client_name" required maxlength="254" value="{{ p.client or '' }}"></label>
+<label>CPF ou CNPJ *<input name="client_document" required maxlength="254" value="{{ p.document or '' }}"></label>
+<label>Endereço completo *<input name="client_address" required maxlength="1000" value="{{ p.client_address or '' }}"></label>
+<label>E-mail<input type="email" name="client_email" maxlength="254" value="{{ p.client_email or '' }}"></label>
+<label>Telefone<input name="client_phone" maxlength="254" value="{{ p.client_phone or p.client_whatsapp or '' }}"></label>
+<label>Quem assina, se for empresa (nome e CPF)<input name="client_signer" maxlength="254"></label></div></section>
+<section class="panel"><h2>Seus dados (contratada)</h2><div class="grid">
+<label>Seu nome ou razão social *<input name="company_name" required maxlength="254" value="{{ company.name }}"></label>
+<label>CPF ou CNPJ *<input name="company_document" required maxlength="254" value="{{ company.document }}"></label>
+<label>Endereço completo *<input name="company_address" required maxlength="1000" value="{{ company.address }}"></label>
+<label>E-mail<input type="email" name="company_email" maxlength="254" value="{{ company.email }}"></label>
+<label>WhatsApp<input name="company_phone" maxlength="254" value="{{ company.phone }}"></label>
+<label>Quem assina<input name="responsible" maxlength="254" value="{{ company.responsible }}"></label>
+<label>Cidade e estado do foro *<input name="city_forum" required maxlength="254" placeholder="Ex.: Brasília/DF" value="{{ company.city_forum }}"></label></div></section>
+<section class="panel"><h2>Serviço e prazo</h2>
+<label>O que está incluído *<textarea name="scope" required rows="5" maxlength="4000" placeholder="Ex.: loja virtual com catálogo, carrinho e pedido pelo WhatsApp">{{ p.contracted_services or p.description or '' }}</textarea></label>
+<label>O que NÃO está incluído<textarea name="excluded" rows="2" maxlength="4000" placeholder="Ex.: fotos dos produtos, anúncios pagos"></textarea></label>
+<div class="grid">
+<label>Prazo de entrega (dias úteis) *<input type="number" name="deadline_days" required min="1" max="999"></label>
+<label>Rodadas de ajustes<input type="number" name="revisions" min="0" max="99" value="2"></label>
+<label>Garantia após a entrega (dias)<input type="number" name="support_days" min="0" max="999" value="90"></label></div>
+<label>Domínio e hospedagem<select name="hosting"><option>Os custos de domínio e hospedagem são de responsabilidade do CONTRATANTE.</option><option>A hospedagem está incluída na mensalidade; o domínio é pago pelo CONTRATANTE.</option><option>Domínio e hospedagem estão incluídos no valor contratado.</option></select></label></section>
+<section class="panel"><h2>Pagamento e cancelamento</h2>
+<p class="sub">Os valores e vencimentos vêm do projeto: total {{ p.total_cents|brl }}, entrada {{ p.entry_cents|brl }}, mensalidade {{ p.effective_monthly|brl }}, {{ charges|length }} cobrança(s). Para mudar, <a href="{{ url_for('project', project_id=p.id) }}">edite o projeto</a>.</p>
+<label>Quando é pago o saldo sem data de vencimento<input name="balance_terms" maxlength="254" value="a pagar na entrega do projeto"></label>
+<label>Como o cliente paga (Pix, banco)<textarea name="payment_instructions" rows="2" maxlength="2000">{{ company.payment_instructions }}</textarea></label>
+<div class="grid">
+<label>Multa por atraso (%)<input type="number" step="0.01" name="late_fine" min="0" max="2" value="2"></label>
+<label>Juros por atraso (% ao mês)<input type="number" step="0.01" name="late_interest" min="0" max="1" value="1"></label>
+<label>Multa por desistência (%)<input type="number" step="0.01" name="cancel_fine" min="0" max="100" value="20"></label>
+<label>Aviso para cancelar mensalidade (dias)<input type="number" name="notice_days" min="0" max="365" value="30"></label></div>
+<label>Condições especiais (opcional)<textarea name="extra" rows="3" maxlength="4000"></textarea></label></section>
+<div class="alert warn"><div><p>As cláusulas são um modelo padrão. Leia o PDF antes de enviar e, em contratos de valor alto, peça revisão de um advogado.</p></div></div>
+<button>Gerar contrato</button></form>
+{% endblock %}
