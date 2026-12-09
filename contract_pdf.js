@@ -5,7 +5,7 @@ import {signature} from './reminder_email.js';
 const A4=[595.28,841.89],X=56,W=A4[0]-X*2,BOTTOM=76;
 const night=rgb(0.02,0.024,0.06),text=rgb(0.17,0.2,0.27),muted=rgb(0.42,0.45,0.53),indigo=rgb(0.24,0.28,0.77),sky=rgb(0.706,0.827,0.957),tint=rgb(0.953,0.97,0.995),line=rgb(0.87,0.89,0.93);
 
-export async function contractPdf(body,{company='',number,version}){
+export async function contractPdf(body,{company='',meta=[]}){
  const doc=await PDFDocument.create(),regular=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);
  const [title,...rest]=String(body).split(/\r?\n/),lines=rest.map(l=>l.trim()).filter(Boolean);
  doc.setTitle(title);doc.setAuthor(signature(company));
@@ -23,13 +23,12 @@ export async function contractPdf(body,{company='',number,version}){
  const top=A4[1]-62;
  page.drawRectangle({x:X,y:top-7,width:60,height:23,color:sky});
  draw('HEISUS',X+7,top,{font:bold,size:11.5,color:night});draw('CODE',X+66,top,{font:bold,size:11.5,color:night});
- const meta=[`Contrato nº ${number}`,`Versão ${version}`];
  meta.forEach((m,i)=>draw(m,X+W-regular.widthOfTextAtSize(m,9),top+7-i*13,{size:9,color:muted}));
  page.drawRectangle({x:X,y:top-24,width:W,height:2,color:night});
  y=top-50;
  paragraph(title,{size:18,leading:23,font:bold,color:night,after:16});
 
- const signatures=[];
+ const signatures=[];let inClause=false;
  for(let i=0;i<lines.length;i++){
   const l=lines[i],party=l.match(/^(CONTRATANTE|CONTRATADA):\s*(.+)$/),clause=l.match(/^CLÁUSULA\s+(\d+)\s*[-–]\s*(.+)$/);
   if(/^_{10}/.test(l)){signatures.push(lines[++i]??'');continue;}
@@ -41,13 +40,17 @@ export async function contractPdf(body,{company='',number,version}){
    wrapped.forEach((w,n)=>draw(w,X+16,y-33-n*14));
    y-=height+8;
   }else if(clause){
+   inClause=true;
    room(62);y-=9; // título nunca fica sozinho no pé da página
    draw(clause[1],X,y-11,{font:bold,size:11.5,color:indigo});
    paragraph(clause[2],{x:X+22,width:W-22,size:11.5,leading:16,font:bold,color:night,after:5});
   }else if(l.startsWith('- ')){
    room(15);page.drawCircle({x:X+27,y:y-7,size:1.7,color:indigo});
    paragraph(l.slice(2),{x:X+36,width:W-36,after:2});
-  }else paragraph(l,{x:X+(/^(As partes acima|.+, \d{2}\/\d{2}\/\d{4}\.$)/.test(l)?0:22),width:W-(/^(As partes acima|.+, \d{2}\/\d{2}\/\d{4}\.$)/.test(l)?0:22)});
+  }else{
+   // Só recua o texto que está dentro de uma cláusula (o recibo não tem nenhuma).
+   const indent=inClause&&!/, \d{2}\/\d{2}\/\d{4}\.$/.test(l)?22:0;paragraph(l,{x:X+indent,width:W-indent});
+  }
  }
  if(signatures.length){
   const width=(W-28)/2,rows=Math.ceil(signatures.length/2);

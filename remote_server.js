@@ -1,3 +1,4 @@
+import {receiptPdf} from './receipt.js';
 import {changeRemoteMonthly} from './remote_project_edit.js';
 import {saveDocument,saveReceipt,chargeReceipts,clientFiles,readAttachment,deleteAttachment} from './remote_files.js';
 import {importRemoteProject,remoteConditionsContext,changeRemoteConditions} from './remote_project_import.js';
@@ -67,6 +68,7 @@ export function createRemoteApp({db,secret,secure=false,signedStorageAllowed=fal
  app.get('/arquivos/:id',async(req,res,next)=>{try{const f=await readAttachment(db,idFor(req));res.attachment(f.name).type(f.mime).send(f.data);}catch(e){next(e);}});
  app.post('/arquivos/:id/excluir',admin,async(req,res,next)=>{try{res.redirect(await deleteAttachment(db,idFor(req),req.body,req.user.id));}catch(e){next(e);}});
  app.post('/cobrancas/:id/cancelar',admin,async(req,res,next)=>{try{const id=idFor(req);await cancelRemoteCharge(db,id,req.body,req.user.id,req.session.session_version);res.redirect(`/cobrancas/${id}`);}catch(e){next(e);}});
+ app.get('/pagamentos/:id/recibo.pdf',async(req,res,next)=>{try{const id=idFor(req),pdf=await receiptPdf(db,id);res.type('application/pdf').attachment(`recibo-${id}.pdf`).send(pdf);}catch(e){next(e);}});
  app.post('/pagamentos/:id/estornar',admin,async(req,res,next)=>{try{const id=await voidRemotePayment(db,idFor(req),req.body,req.user.id,req.session.session_version);res.redirect(`/cobrancas/${id}`);}catch(e){next(e);}});
  // Os dois links (mensagem e código Pix sozinho, para o cliente copiar inteiro). Número inválido: a pessoa corrige na tela.
  const chargeWhatsapp=(data,form)=>{const sent=prepareWhatsapp(form);return {...data,...sent,pix_link:data.pix?prepareWhatsapp({number:form.number,message:data.pix}).link:null};};

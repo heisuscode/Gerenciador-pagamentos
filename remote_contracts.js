@@ -35,7 +35,7 @@ export async function validateRemoteContract(db,id,form,userId,today){const chec
 
 export async function generateRemoteContractPdf(db,id){
  const c=await get(db,'SELECT id,body,version FROM contracts WHERE id=?',id),company=(await rows(db,'SELECT name FROM company_settings WHERE id=1'))[0];
- return contractPdf(c.body,{company:company.name,number:c.id,version:c.version});
+ return contractPdf(c.body,{company:company.name,meta:[`Contrato nº ${c.id}`,`Versão ${c.version}`]});
 }
 
 export async function registerRemoteSignedPdf(db,id,form,file,userId,today,storageAllowed=false){
