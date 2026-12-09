@@ -16,7 +16,7 @@ test('inicializa todas as migrações e preserva registros ao reiniciar', () => 
     import { openDatabase } from ${JSON.stringify(dbMod)};
     const file = process.argv[1];
     let db = openDatabase(file);
-    assert.equal(db.prepare('SELECT count(*) n FROM schema_migrations').get().n, 15);
+    assert.equal(db.prepare('SELECT count(*) n FROM schema_migrations').get().n, 16);
     assert.equal(db.prepare('SELECT daily_rate_pct FROM finance_settings WHERE id=1').get().daily_rate_pct, '5');
     db.prepare('INSERT INTO clients(name) VALUES (?)').run('Empresa Teste');
     db.close();

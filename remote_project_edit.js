@@ -12,3 +12,27 @@ export async function changeRemoteProjectPlan(db,id,form,userId){const reason=St
  else if(action==='servicos'){if(old.plan_id===null)bad('Vincule um plano antes de editar serviços');changes={contracted_services:String(form.contracted_services??'').trim()};}
  else{const total=cents(form.total),entry=cents(form.entry),monthly=cents(form.monthly);if(entry>total)bad('Entrada superior ao investimento');const paid=await query(tx,'SELECT 1 FROM payments p JOIN charges c ON c.id=p.charge_id WHERE c.project_id=? LIMIT 1',[id]),charge=await query(tx,"SELECT id FROM charges WHERE project_id=? AND kind='entrada' AND cancelled=0",[id]);if(old.delivered||old.status==='cancelado'||paid.length||charge.length!==1)bad('Valores só podem ser alterados antes de pagamentos, entrega ou cancelamento',409);changes={total_cents:total,entry_cents:entry,monthly_cents:monthly};await tx.execute({sql:'UPDATE charges SET amount_cents=? WHERE id=?',args:[entry,charge[0].id]});const rest=await query(tx,"SELECT id FROM charges WHERE project_id=? AND kind='restante' AND cancelled=0",[id]);if(rest.length>1)bad('Revise as cobranças restantes antes de alterar valores',409);if(rest.length)await tx.execute({sql:'UPDATE charges SET amount_cents=? WHERE id=?',args:[total-entry,rest[0].id]});}
  await record(tx,id,userId,reason,old,changes,'plano do projeto alterado');});}
+
+// Muda a mensalidade a qualquer momento. Só mexe no que ainda vai vencer e não tem pagamento;
+// atrasadas e já pagas ficam como estavam.
+export async function changeRemoteMonthly(db,id,form,userId,today){
+ const amount=cents(form.monthly),reason=String(form.reason??'').trim()||'Valor da mensalidade alterado';
+ if(!(amount>0))bad('Informe um valor maior que zero');
+ return withTransaction(db,async tx=>{
+  const p=await item(tx,id);
+  if(p.model!=='aluguel'||p.status==='cancelado')bad('Projeto sem mensalidade ativa',409);
+  const open=`project_id=? AND kind='mensalidade' AND cancelled=0 AND due>=? AND NOT EXISTS(SELECT 1 FROM payments pay WHERE pay.charge_id=charges.id)`;
+  const targets=await query(tx,`SELECT id,due,amount_cents FROM charges WHERE ${open} ORDER BY due,id`,[id,today]);
+  // Lembrete já enviado com o valor antigo volta para a fila.
+  await tx.execute({sql:`DELETE FROM charge_reminders WHERE charge_id IN (SELECT id FROM charges WHERE ${open} AND amount_cents<>?)`,args:[id,today,amount]});
+  await tx.execute({sql:`UPDATE charges SET amount_cents=? WHERE ${open}`,args:[amount,id,today]});
+  if(p.delivered){
+   // Depois da entrega o histórico importa para os relatórios: registra a nova condição de hoje em diante.
+   const later=await query(tx,'SELECT DISTINCT effective_on FROM rental_term_changes WHERE project_id=? AND effective_on>?',[id,today]);
+   const first=targets[0]?.due??today;
+   for(const effective of [today,...later.map(r=>r.effective_on)])await tx.execute({sql:'INSERT INTO rental_term_changes(project_id,effective_on,first_due,anchor_day,monthly_cents,reason,user_id) VALUES (?,?,?,?,?,?,?)',args:[id,effective,first,Number(first.slice(8)),amount,reason,userId]});
+  }else await tx.execute({sql:'UPDATE projects SET monthly_cents=? WHERE id=?',args:[amount,id]});
+  await tx.execute({sql:'INSERT INTO audit(event,details) VALUES (?,?)',args:['mensalidade alterada',JSON.stringify({id,usuario_id:userId,motivo:reason,novo:{monthly_cents:amount},cobrancas:targets})]});
+  return targets.length;
+ });
+}

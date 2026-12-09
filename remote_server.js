@@ -1,3 +1,4 @@
+import {changeRemoteMonthly} from './remote_project_edit.js';
 import {saveDocument,saveReceipt,chargeReceipts,clientFiles,readAttachment,deleteAttachment} from './remote_files.js';
 import {importRemoteProject,remoteConditionsContext,changeRemoteConditions} from './remote_project_import.js';
 import {remoteCancellationContext,requestRemoteCancellation,updateRemoteCancellation,closeRemoteCancellation} from './remote_cancellations.js';
@@ -67,8 +68,10 @@ export function createRemoteApp({db,secret,secure=false,signedStorageAllowed=fal
  app.post('/arquivos/:id/excluir',admin,async(req,res,next)=>{try{res.redirect(await deleteAttachment(db,idFor(req),req.body,req.user.id));}catch(e){next(e);}});
  app.post('/cobrancas/:id/cancelar',admin,async(req,res,next)=>{try{const id=idFor(req);await cancelRemoteCharge(db,id,req.body,req.user.id,req.session.session_version);res.redirect(`/cobrancas/${id}`);}catch(e){next(e);}});
  app.post('/pagamentos/:id/estornar',admin,async(req,res,next)=>{try{const id=await voidRemotePayment(db,idFor(req),req.body,req.user.id,req.session.session_version);res.redirect(`/cobrancas/${id}`);}catch(e){next(e);}});
- app.get('/cobrancas/:id/whatsapp',async(req,res,next)=>{try{await renderPage(req,res,'charge_whatsapp.html',await remoteChargeWhatsapp(db,idFor(req)));}catch(e){next(e);}});
- app.post('/cobrancas/:id/whatsapp',async(req,res,next)=>{try{await renderPage(req,res,'charge_whatsapp.html',{...await remoteChargeWhatsapp(db,idFor(req)),...prepareWhatsapp(req.body)});}catch(e){next(e);}});
+ // Os dois links (mensagem e código Pix sozinho, para o cliente copiar inteiro). Número inválido: a pessoa corrige na tela.
+ const chargeWhatsapp=(data,form)=>{const sent=prepareWhatsapp(form);return {...data,...sent,pix_link:data.pix?prepareWhatsapp({number:form.number,message:data.pix}).link:null};};
+ app.get('/cobrancas/:id/whatsapp',async(req,res,next)=>{try{let data=await remoteChargeWhatsapp(db,idFor(req));try{data=chargeWhatsapp(data,data);}catch{}await renderPage(req,res,'charge_whatsapp.html',data);}catch(e){next(e);}});
+ app.post('/cobrancas/:id/whatsapp',async(req,res,next)=>{try{await renderPage(req,res,'charge_whatsapp.html',chargeWhatsapp(await remoteChargeWhatsapp(db,idFor(req)),req.body));}catch(e){next(e);}});
  app.get('/',async(req,res,next)=>{try{await renderPage(req,res,'dashboard.html',await remoteDashboardView(db,req.query,localToday()));}catch(e){next(e);}});
  app.get('/painel/:group',async(req,res,next)=>{try{const data=await remoteDashboardData(db,localToday()),group=data.groups[req.params.group];if(!group)return res.sendStatus(404);await renderPage(req,res,'dashboard_list.html',{title:group[0],items:group[1]});}catch(e){next(e);}});
  app.get('/relatorios',async(req,res,next)=>{try{const filters=reportFilters(req.query),data=await remoteFinancialReport(db,filters,localToday());await renderPage(req,res,'reports.html',{filters,data,...await remoteReportOptions(db)});}catch(e){next(e);}});
@@ -94,6 +97,7 @@ export function createRemoteApp({db,secret,secure=false,signedStorageAllowed=fal
  app.post('/projetos/:id/cancelamento',async(req,res,next)=>{try{const id=idFor(req);await requestRemoteCancellation(db,id,req.body,req.user.id);res.redirect(`/projetos/${id}/cancelamento`);}catch(e){next(e);}});
  app.post('/cancelamentos/:id/situacao',async(req,res,next)=>{try{const id=await updateRemoteCancellation(db,idFor(req),req.body,req.user.id);res.redirect(`/projetos/${id}/cancelamento`);}catch(e){next(e);}});
  app.post('/cancelamentos/:id/encerrar',admin,async(req,res,next)=>{try{const id=await closeRemoteCancellation(db,idFor(req),req.body,req.user.id,localToday());res.redirect(`/projetos/${id}/cancelamento`);}catch(e){next(e);}});
+ app.post('/projetos/:id/mensalidade',admin,async(req,res,next)=>{try{const id=idFor(req),n=await changeRemoteMonthly(db,id,req.body,req.user.id,localToday());req.session.flash=[`Mensalidade atualizada. ${n} cobrança(s) a vencer com o novo valor.`];res.redirect(`/projetos/${id}#financeiro`);}catch(e){next(e);}});
  app.get('/projetos/:id/condicoes',admin,async(req,res,next)=>{try{await renderPage(req,res,'project_conditions.html',await remoteConditionsContext(db,idFor(req),localToday()));}catch(e){next(e);}});
  app.post('/projetos/:id/condicoes',admin,async(req,res,next)=>{try{const id=idFor(req),result=await changeRemoteConditions(db,id,req.body,req.user.id,localToday());if(result==='same_delivery')req.session.flash=['Data já registrada; nada foi alterado.'];if(result==='same_terms')req.session.flash=['Condições já aplicadas; nada foi alterado.'];res.redirect(`/projetos/${id}/condicoes`);}catch(e){next(e);}});
  app.get('/clientes',async(req,res,next)=>{try{await renderPage(req,res,'clients.html',{rows:await listRemoteClients(db,req.query)});}catch(e){next(e);}});app.post('/clientes',async(req,res,next)=>{try{await createRemoteClient(db,req.body,req.user.id);req.session.flash=['Cliente cadastrado.'];res.redirect('/clientes#lista');}catch(e){next(e);}});

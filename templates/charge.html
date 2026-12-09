@@ -19,7 +19,7 @@
   </div>
   <div class="actions">
     <a class="button ghost" href="{{ url_for('project', project_id=c.project_id) }}#financeiro">{{ icon('projetos') }} Ver projeto</a>
-    {% if open %}<a class="button" href="{{ url_for('charge_whatsapp', charge_id=c.id) }}">{{ icon('whatsapp') }} Cobrar no WhatsApp</a>{% endif %}
+    {% if open %}<a class="button" href="{{ url_for('charge_whatsapp', charge_id=c.id) }}">{{ icon('whatsapp') }} Enviar Pix no WhatsApp</a>{% endif %}
   </div>
 </div>
 
