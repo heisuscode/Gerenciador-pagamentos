@@ -71,11 +71,14 @@ export function checkReceiptPath(secret,{id,expires,sig},now=Date.now()){
  if(a.length!==b.length||!timingSafeEqual(a,b)||!(Number(expires)*1000>now))fail('Link inválido ou vencido',404);
  return Number(id);
 }
+export function whatsappUrl(client,text){
+ let digits=String(client.whatsapp||client.phone||'').replace(/[^0-9]/g,'');if(digits.length===10||digits.length===11)digits='55'+digits;
+ return `https://wa.me/${with9(digits)}?text=`+encodeURIComponent(text);
+}
 export async function receiptWhatsapp(db,paymentId,link){
  const row=(await db.execute({sql:'SELECT k.name client,k.whatsapp,k.phone,p.principal_cents+p.interest_cents total FROM payments p JOIN charges c ON c.id=p.charge_id JOIN projects j ON j.id=c.project_id JOIN clients k ON k.id=j.client_id WHERE p.id=?',args:[paymentId]})).rows[0];
  if(!row)fail('Não encontrado',404);
- let digits=String(row.whatsapp||row.phone||'').replace(/[^0-9]/g,'');if(digits.length===10||digits.length===11)digits='55'+digits;digits=with9(digits);
- return `https://wa.me/${digits}?text=`+encodeURIComponent(`Olá, ${row.client}! Recebemos o seu pagamento de ${money(row.total)}. Aqui está o recibo (link válido por 30 dias):\n${link}`);
+ return whatsappUrl(row,`Olá, ${row.client}! Recebemos o seu pagamento de ${money(row.total)}. Aqui está o recibo (link válido por 30 dias):\n${link}`);
 }
 
 // Cópia de segurança: todas as tabelas menos usuários e tentativas de login; os arquivos vão um a um.

@@ -1,0 +1,1 @@
+CREATE TABLE sketches(project_id INTEGER PRIMARY KEY REFERENCES projects(id), url TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'em criação' CHECK(status IN ('em criação','apresentado','ajustes pedidos','aprovado')), presented_on TEXT, note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);

@@ -1,4 +1,5 @@
 import {receiptPdf} from './receipt.js';
+import {getSketch,saveSketch,sketchWhatsapp} from './remote_sketch.js';
 import {pendingTasks,confirmTask,queueReceipt,receiptPath,checkReceiptPath,receiptWhatsapp,backupData,backupFile} from './remote_tasks.js';
 import {changeRemoteMonthly} from './remote_project_edit.js';
 import {saveDocument,saveReceipt,chargeReceipts,clientFiles,readAttachment,deleteAttachment} from './remote_files.js';
@@ -58,7 +59,9 @@ export function createRemoteApp({db,secret,secure=false,signedStorageAllowed=fal
  app.post('/projetos',async(req,res,next)=>{try{const id=await createRemoteProject(db,req.body);res.redirect(`/projetos/${id}`);}catch(e){next(e);}});
  app.get('/projetos/existentes',admin,async(req,res,next)=>{try{const clients=(await db.execute('SELECT id,name FROM clients WHERE active=1 ORDER BY name')).rows.map(x=>({...x}));await renderPage(req,res,'import_project.html',{clients,import_key:randomBytes(32).toString('base64url'),today:localToday()});}catch(e){next(e);}});
  app.post('/projetos/existentes',admin,async(req,res,next)=>{try{const id=await importRemoteProject(db,req.body,req.user.id,localToday());res.redirect(`/projetos/${id}`);}catch(e){next(e);}});
- app.get('/projetos/:id',async(req,res,next)=>{try{const d=new Date(),today=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;await renderPage(req,res,'project.html',await remoteProjectDetails(db,idFor(req),today));}catch(e){next(e);}});
+ app.get('/projetos/:id',async(req,res,next)=>{try{const d=new Date(),today=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;const id=idFor(req);await renderPage(req,res,'project.html',{...await remoteProjectDetails(db,id,today),sketch:await getSketch(db,id)});}catch(e){next(e);}});
+ app.post('/projetos/:id/esboco',async(req,res,next)=>{try{const id=idFor(req);await saveSketch(db,id,req.body,localToday());res.redirect(`/projetos/${id}#esboco`);}catch(e){next(e);}});
+ app.get('/projetos/:id/esboco/whatsapp',async(req,res,next)=>{try{res.redirect(await sketchWhatsapp(db,idFor(req)));}catch(e){next(e);}});
  app.post('/projetos/:id/entrega',async(req,res,next)=>{try{const id=idFor(req);await deliverRemoteProject(db,id,req.body);res.redirect(`/projetos/${id}`);}catch(e){next(e);}});
  app.post('/projetos/:id/custos',async(req,res,next)=>{try{const id=idFor(req);await addRemoteCost(db,id,req.body,req.user.id);res.redirect(`/projetos/${id}#custos`);}catch(e){next(e);}});
  app.post('/custos/:id/editar',async(req,res,next)=>{try{const result=await editRemoteCost(db,idFor(req),req.body,req.user.id);res.redirect(`/projetos/${result.project_id}#custos`);}catch(e){next(e);}});
